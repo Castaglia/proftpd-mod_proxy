@@ -202,6 +202,11 @@ my $TESTS = {
     test_class => [qw(forking mod_proxy mod_sftp reverse)],
   },
 
+  proxy_reverse_backend_ssh_host_cert_no_ca_fallback => {
+    order => ++$order,
+    test_class => [qw(forking mod_proxy mod_sftp reverse)],
+  },
+
   proxy_reverse_backend_ssh_host_cert_certificate_options_allow_empty_principals => {
     order => ++$order,
     test_class => [qw(forking mod_proxy mod_sftp reverse)],
@@ -531,9 +536,12 @@ sub proxy_reverse_backend_ssh_hostkeys {
     die("Can't set perms on $host_key: $!");
   }
 
-  my $authorized_ca_keys = File::Spec->rel2abs("$tmpdir/authorized_ca_keys");
-  unless (copy($rfc4716_ca_keys, $authorized_ca_keys)) {
-    die("Can't copy $rfc4716_ca_keys to $authorized_ca_keys: $!");
+  my $authorized_ca_keys;
+  if (defined($rfc4716_ca_keys)) {
+    $authorized_ca_keys = File::Spec->rel2abs("$tmpdir/authorized_ca_keys");
+    unless (copy($rfc4716_ca_keys, $authorized_ca_keys)) {
+      die("Can't copy $rfc4716_ca_keys to $authorized_ca_keys: $!");
+    }
   }
 
   my $rsa_host_key = File::Spec->rel2abs("$ENV{PROFTPD_TEST_DIR}/t/etc/modules/mod_sftp/ssh_host_rsa_key");
@@ -547,7 +555,9 @@ sub proxy_reverse_backend_ssh_hostkeys {
 
   my $proxy_config = get_reverse_proxy_config($tmpdir, $setup->{log_file},
     $vhost_port);
-  $proxy_config->{ProxySFTPAuthorizedHostCAKeys} = "file:$authorized_ca_keys";
+  if (defined($authorized_ca_keys)) {
+    $proxy_config->{ProxySFTPAuthorizedHostCAKeys} = "file:$authorized_ca_keys";
+  }
   $proxy_config->{ProxySFTPCiphers} = $cipher_algo;
   $proxy_config->{ProxySFTPDigests} = $digest_algo;
   $proxy_config->{ProxySFTPKeyExchanges} = $kex_algo;
@@ -706,9 +716,17 @@ EOC
           print STDERR "# $line\n";
         }
 
-        if ($line =~ /Accepted .*? host certificate ID/) {
-          $ok = 1;
-          last;
+        if (defined($authorized_ca_keys)) {
+          if ($line =~ /Accepted .*? host certificate ID/) {
+            $ok = 1;
+            last;
+          }
+
+        } else {
+          if ($line =~ /unable to verify host certificate .*?, falling back to verifying host public key/) {
+            $ok = 1;
+            last;
+          }
         }
       }
 
@@ -1167,6 +1185,15 @@ sub proxy_reverse_backend_ssh_host_cert_rsa_ca_ed25519_cert {
 
   proxy_reverse_backend_ssh_hostkeys($self, $host_cert, $host_key,
     $rsa_ca_keys);
+}
+
+sub proxy_reverse_backend_ssh_host_cert_no_ca_fallback {
+  my $self = shift;
+
+  my $host_cert = File::Spec->rel2abs("$ENV{PROFTPD_TEST_DIR}/t/etc/modules/mod_sftp/certs/host_rsa_ca_rsa_cert.pub");
+  my $host_key = File::Spec->rel2abs("$ENV{PROFTPD_TEST_DIR}/t/etc/modules/mod_sftp/test_rsa_key");
+
+  proxy_reverse_backend_ssh_hostkeys($self, $host_cert, $host_key);
 }
 
 sub proxy_reverse_backend_ssh_host_cert_certificate_options_allow_empty_principals {

@@ -3231,7 +3231,7 @@ static int write_newkeys_reply(struct proxy_ssh_packet *pkt) {
 static int handle_server_hostcert(const struct proxy_session *proxy_sess,
     pool *p, enum proxy_ssh_key_type_e hostkey_type, unsigned char *cert_data,
     uint32_t cert_datalen, const char *backend_uri, unsigned int vhost_id,
-    const char *revoked_keys) {
+    const char *revoked_keys, struct proxy_ssh_cert **host_cert) {
   int res;
   config_rec *c;
   struct proxy_ssh_cert *cert = NULL;
@@ -3256,6 +3256,8 @@ static int handle_server_hostcert(const struct proxy_session *proxy_sess,
 
   res = proxy_ssh_certs_validate_cert(p, cert, cert_opts);
   if (res < 0) {
+    *host_cert = cert;
+    errno = ESRCH;
     return -1;
   }
 
@@ -3264,7 +3266,8 @@ static int handle_server_hostcert(const struct proxy_session *proxy_sess,
       "unable to use non-host '%s' certificate provided by "
       "vhost ID %u, URI '%s': Not a host certificate", hostkey_algo,
       vhost_id, backend_uri);
-    errno = EPERM;
+    *host_cert = cert;
+    errno = ESRCH;
     return -1;
   }
 
@@ -3283,7 +3286,8 @@ static int handle_server_hostcert(const struct proxy_session *proxy_sess,
       "unable to verify '%s' host certificate provided by vhost ID %u, "
       "URI '%s': No authorized CA keys provided", hostkey_algo, vhost_id,
       backend_uri);
-    errno = EPERM;
+    *host_cert = cert;
+    errno = ESRCH;
     return -1;
   }
 
@@ -3370,8 +3374,37 @@ static int handle_server_hostkey(pool *p,
   }
 
   if (proxy_ssh_keys_is_cert_type(hostkey_type) == TRUE) {
-    return handle_server_hostcert(proxy_sess, p, hostkey_type, hostkey_data,
-      hostkey_datalen, backend_uri, vhost_id, revoked_keys);
+    int res, xerrno;
+    struct proxy_ssh_cert *host_cert = NULL;
+
+    res = handle_server_hostcert(proxy_sess, p, hostkey_type, hostkey_data,
+      hostkey_datalen, backend_uri, vhost_id, revoked_keys, &host_cert);
+    xerrno = errno;
+
+    if (res < 0 &&
+        xerrno == ESRCH &&
+        host_cert != NULL) {
+      /* In this situation, the host certificate could not be authorized
+       * (due to expiry, no CA keys were provided, etc); we fall back
+       * to using the raw public key in the host certificate.
+       */
+      pr_trace_msg(trace_channel, 7,
+        "unable to verify host certificate provided by vhost ID %u, URI '%s', "
+        "falling back to verifying host public key", vhost_id, backend_uri);
+      hostkey_data = host_cert->pubkey_data;
+      hostkey_datalen = host_cert->pubkey_datalen;
+      hostkey_type = proxy_ssh_keys_get_key_type(host_cert->pubkey_algo);
+
+      if (proxy_ssh_keys_is_cert_type(hostkey_type) == TRUE) {
+        hostkey_type = proxy_ssh_keys_get_noncert_key_type(hostkey_type);
+      }
+
+      hostkey_algo = proxy_ssh_keys_get_key_type_desc(hostkey_type);
+
+    } else {
+      errno = xerrno;
+      return res;
+    }
   }
 
   /* We ASSUME that the provided host key is valid, until proven

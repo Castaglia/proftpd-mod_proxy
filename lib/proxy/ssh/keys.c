@@ -2222,29 +2222,63 @@ enum proxy_ssh_key_type_e proxy_ssh_keys_get_key_type(const char *algo) {
   if (strcmp(algo, "ssh-dss") == 0) {
     key_type = PROXY_SSH_KEY_DSA;
 
+  } else if (strcmp(algo, "ssh-dss-cert") == 0) {
+    key_type = PROXY_SSH_KEY_DSA_CERT;
+
   } else if (strcmp(algo, "ssh-rsa") == 0) {
     key_type = PROXY_SSH_KEY_RSA;
+
+  } else if (strcmp(algo, "ssh-rsa-cert") == 0 ||
+             strcmp(algo, "ssh-rsa-cert-v01@openssh.com") == 0) {
+    key_type = PROXY_SSH_KEY_RSA_CERT;
 
   } else if (strcmp(algo, "rsa-sha2-256") == 0) {
     key_type = PROXY_SSH_KEY_RSA_SHA256;
 
+  } else if (strcmp(algo, "rsa-sha2-256-cert") == 0 ||
+             strcmp(algo, "rsa-sha2-256-cert-v01@openssh.com") == 0) {
+    key_type = PROXY_SSH_KEY_RSA_SHA256_CERT;
+
   } else if (strcmp(algo, "rsa-sha2-512") == 0) {
     key_type = PROXY_SSH_KEY_RSA_SHA512;
+
+  } else if (strcmp(algo, "rsa-sha2-512-cert") == 0 ||
+             strcmp(algo, "rsa-sha2-512-cert-v01@openssh.com") == 0) {
+    key_type = PROXY_SSH_KEY_RSA_SHA512_CERT;
 
   } else if (strcmp(algo, "ecdsa-sha2-nistp256") == 0) {
     key_type = PROXY_SSH_KEY_ECDSA_256;
 
+  } else if (strcmp(algo, "ecdsa-sha2-nistp256-cert") == 0 ||
+             strcmp(algo, "ecdsa-sha2-nistp256-cert-v01@openssh.com") == 0) {
+    key_type = PROXY_SSH_KEY_ECDSA_256_CERT;
+
   } else if (strcmp(algo, "ecdsa-sha2-nistp384") == 0) {
     key_type = PROXY_SSH_KEY_ECDSA_384;
+
+  } else if (strcmp(algo, "ecdsa-sha2-nistp384-cert") == 0 ||
+             strcmp(algo, "ecdsa-sha2-nistp384-cert-v01@openssh.com") == 0) {
+    key_type = PROXY_SSH_KEY_ECDSA_384_CERT;
 
   } else if (strcmp(algo, "ecdsa-sha2-nistp521") == 0) {
     key_type = PROXY_SSH_KEY_ECDSA_521;
 
+  } else if (strcmp(algo, "ecdsa-sha2-nistp521-cert") == 0 ||
+             strcmp(algo, "ecdsa-sha2-nistp521-cert-v01@openssh.com") == 0) {
+    key_type = PROXY_SSH_KEY_ECDSA_521_CERT;
+
   } else if (strcmp(algo, "ssh-ed25519") == 0) {
     key_type = PROXY_SSH_KEY_ED25519;
 
+  } else if (strcmp(algo, "ssh-ed25519-cert") == 0 ||
+             strcmp(algo, "ssh-ed25519-cert-v01@openssh.com") == 0) {
+    key_type = PROXY_SSH_KEY_ED25519_CERT;
+
   } else if (strcmp(algo, "ssh-ed448") == 0) {
     key_type = PROXY_SSH_KEY_ED448;
+
+  } else if (strcmp(algo, "ssh-ed448-cert") == 0) {
+    key_type = PROXY_SSH_KEY_ED448_CERT;
   }
 
   return key_type;
@@ -2771,7 +2805,7 @@ static int ed448_compare_keys(pool *p,
 }
 #endif /* HAVE_X448_OPENSSL and HAVE_SHA512_OPENSSL */
 
-static enum proxy_ssh_key_type_e get_noncert_key_type(enum proxy_ssh_key_type_e key_type) {
+enum proxy_ssh_key_type_e proxy_ssh_keys_get_noncert_key_type(enum proxy_ssh_key_type_e key_type) {
   enum proxy_ssh_key_type_e noncert_key_type = PROXY_SSH_KEY_UNKNOWN;
 
   switch (key_type) {
@@ -2864,7 +2898,7 @@ int proxy_ssh_keys_compare_keys(pool *p,
   if (proxy_ssh_keys_is_cert_type(remote_key_type)) {
     enum proxy_ssh_key_type_e remote_raw_key_type;
 
-    remote_raw_key_type = get_noncert_key_type(remote_key_type);
+    remote_raw_key_type = proxy_ssh_keys_get_noncert_key_type(remote_key_type);
 
     /* Ed25519/Ed448 keys do not have corresponding EVP_PKEY objects,
      * so their comparisons are done manually.  Which, in turn, means we
