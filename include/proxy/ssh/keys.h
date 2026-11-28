@@ -98,5 +98,6 @@ int proxy_ssh_keys_verify_signed_data(pool *p, const char *pubkey_algo,
   unsigned char *signature, uint32_t signaturelen,
   unsigned char *sig_data, size_t sig_datalen);
 int proxy_ssh_keys_is_cert_type(enum proxy_ssh_key_type_e);
+enum proxy_ssh_key_type_e proxy_ssh_keys_get_noncert_key_type(enum proxy_ssh_key_type_e key_type);
 
 #endif /* MOD_PROXY_SSH_KEYS_H */
