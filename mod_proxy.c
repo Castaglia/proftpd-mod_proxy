@@ -1306,6 +1306,32 @@ MODRET set_proxysftphostkey(cmd_rec *cmd) {
   return PR_HANDLED(cmd);
 }
 
+/* usage: ProxySFTPHostKeys algos */
+MODRET set_proxysftphostkeys(cmd_rec *cmd) {
+  register unsigned int i;
+  config_rec *c;
+
+  if (cmd->argc < 2) {
+    CONF_ERROR(cmd, "Wrong number of parameters");
+  }
+
+  CHECK_CONF(cmd, CONF_ROOT|CONF_VIRTUAL|CONF_GLOBAL);
+
+  for (i = 1; i < cmd->argc; i++) {
+    if (proxy_ssh_crypto_is_hostkey(cmd->argv[i]) < 0) {
+      CONF_ERROR(cmd, pstrcat(cmd->tmp_pool, "unsupported host key algorithm: ",
+        (char *) cmd->argv[i], NULL));
+    }
+  }
+
+  c = add_config_param(cmd->argv[0], cmd->argc-1, NULL);
+  for (i = 1; i < cmd->argc; i++) {
+    c->argv[i-1] = pstrdup(c->pool, cmd->argv[i]);
+  }
+
+  return PR_HANDLED(cmd);
+}
+
 /* usage: ProxySFTPKeyExchanges algos */
 MODRET set_proxysftpkeyexchanges(cmd_rec *cmd) {
   register unsigned int i;
@@ -6116,6 +6142,7 @@ static conftable proxy_conftab[] = {
   { "ProxySFTPDigests",		set_proxysftpdigests,		NULL },
   { "ProxySFTPHostCertificate",	set_proxysftphostcertificate,	NULL },
   { "ProxySFTPHostKey",		set_proxysftphostkey,		NULL },
+  { "ProxySFTPHostKeys",	set_proxysftphostkeys,		NULL },
   { "ProxySFTPKeyExchanges",	set_proxysftpkeyexchanges,	NULL },
   { "ProxySFTPOptions",		set_proxysftpoptions,		NULL },
   { "ProxySFTPPassPhraseProvider", set_proxysftppassphraseprovider, NULL },

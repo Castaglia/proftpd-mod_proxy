@@ -44,6 +44,8 @@ const char *proxy_ssh_crypto_get_kexinit_digest_list(pool *p);
 const char *proxy_ssh_crypto_get_kexinit_key_exchange_list(pool *p);
 const char *proxy_ssh_crypto_get_kexinit_hostkey_list(pool *p);
 
+int proxy_ssh_crypto_is_hostkey(const char *algo);
+
 const char *proxy_ssh_crypto_get_errors(void);
 size_t proxy_ssh_crypto_get_size(size_t, size_t);
 
