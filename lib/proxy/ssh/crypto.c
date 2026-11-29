@@ -1299,6 +1299,24 @@ const EVP_MD *proxy_ssh_crypto_get_digest(const char *name, uint32_t *mac_len,
   return NULL;
 }
 
+int proxy_ssh_crypto_is_hostkey(const char *algo) {
+  register unsigned int i;
+
+  if (algo == NULL) {
+    errno = EINVAL;
+    return -1;
+  }
+
+  for (i = 0; hostkey_algos[i]; i++) {
+    if (strcmp(hostkey_algos[i], algo) == 0) {
+      return TRUE;
+    }
+  }
+
+  errno = ENOENT;
+  return -1;
+}
+
 const char *proxy_ssh_crypto_get_kexinit_cipher_list(pool *p) {
   char *res = "";
   config_rec *c;
@@ -1579,17 +1597,24 @@ const char *proxy_ssh_crypto_get_kexinit_key_exchange_list(pool *p) {
 
 const char *proxy_ssh_crypto_get_kexinit_hostkey_list(pool *p) {
   register unsigned int i;
+  config_rec *c;
   char *list = "";
 
   /* Our list of supported hostkey algorithms depends on the hostkeys
    * that have been configured.  Show a preference for RSA over DSA,
    * and ECDSA over both RSA and DSA, and ED25519/ED448 over all.
-   *
-   * XXX Should this be configurable later?
    */
 
-  for (i = 0; hostkey_algos[i]; i++) {
-    list = pstrcat(p, list, *list ? "," : "", hostkey_algos[i], NULL);
+  c = find_config(main_server->conf, CONF_PARAM, "ProxySFTPHostKeys", FALSE);
+  if (c != NULL) {
+    for (i = 0; i < c->argc; i++) {
+      list = pstrcat(p, list, *list ? "," : "", c->argv[i], NULL);
+    }
+
+  } else {
+    for (i = 0; hostkey_algos[i]; i++) {
+      list = pstrcat(p, list, *list ? "," : "", hostkey_algos[i], NULL);
+    }
   }
 
   return list;
