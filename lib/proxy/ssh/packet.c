@@ -1410,7 +1410,7 @@ int proxy_ssh_packet_read(conn_t *conn, struct proxy_ssh_packet *pkt) {
 
     if (pkt->payload_len == 0) {
       (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
-        "payload length too short (%lu), below mininum payload length (%lu) "
+        "payload length too short (%lu), below minimum payload length (%lu) "
         "(packet len %lu, padding len %u)", (unsigned long) pkt->payload_len,
         (unsigned long) 1, (unsigned long) pkt->packet_len,
         (unsigned int) pkt->padding_len);
