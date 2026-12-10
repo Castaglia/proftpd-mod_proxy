@@ -294,6 +294,11 @@ static const char *hostkey_algos[] = {
     defined(HAVE_SHA512_OPENSSL)
   "ssh-mldsa44-ed25519",
 #endif /* HAVE_MLDSA44_OPENSSL, HAVE_X25519_OPENSSL, HAVE_SHA512_OPENSSL */
+#if defined(HAVE_MLDSA87_OPENSSL) && \
+    defined(PR_USE_OPENSSL_ECC) && \
+    defined(HAVE_SHA512_OPENSSL)
+  "ssh-mldsa87-p384",
+#endif /* HAVE_MLDSA87_OPENSSL, PR_USE_OPENSSL_EC, HAVE_SHA512_OPENSSL */
 #if defined(HAVE_X448_OPENSSL) && defined(HAVE_SHA512_OPENSSL)
   "ssh-ed448",
 #endif /* HAVE_X448_OPENSSL and HAVE_SHA512_OPENSSL */
