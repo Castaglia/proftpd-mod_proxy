@@ -134,6 +134,7 @@ struct proxy_ssh_kex {
    *  "ssh-ed448"            --> PROXY_SSH_KEY_ED448
    *  "ssh-ed25519"          --> PROXY_SSH_KEY_ED25519
    *  "ssh-mldsa44-ed25519"  --> PROXY_SSH_KEY_MLDSA44_ED25519
+   *  "ssh-mldsa87-p384"     --> PROXY_SSH_KEY_MLDSA87_P384
    *  "rsa-sha2-256"         --> PROXY_SSH_KEY_RSA_SHA256
    *  "rsa-sha2-512"         --> PROXY_SSH_KEY_RSA_SHA512
    */
@@ -564,6 +565,14 @@ static int verify_h(pool *p, struct proxy_ssh_kex *kex,
       pubkey_algo = "ssh-mldsa44-ed25519";
       break;
 #endif /* HAVE_MLDSA44_OPENSSL, HAVE_X25519_OPENSSL, HAVE_SHA512_OPENSSL */
+
+#if defined(HAVE_MLDSA87_OPENSSL) && \
+    defined(PR_USE_OPENSSL_ECC) && \
+    defined(HAVE_SHA512_OPENSSL)
+    case PROXY_SSH_KEY_MLDSA87_P384:
+      pubkey_algo = "ssh-mldsa87-p384";
+      break;
+#endif /* HAVE_MLDSA87_OPENSSL, PR_USE_OPENSSL_ECC, HAVE_SHA512_OPENSSL */
 
     default:
       (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
@@ -2455,6 +2464,15 @@ static int setup_hostkey_algo(struct proxy_ssh_kex *kex, const char *algo) {
     return 0;
   }
 #endif /* HAVE_MLDSA44_OPENSSL, HAVE_X25519_OPENSSL, HAVE_SHA512_OPENSSL */
+
+#if defined(HAVE_MLDSA87_OPENSSL) && \
+    defined(PR_USE_OPENSSL_ECC) && \
+    defined(HAVE_SHA512_OPENSSL)
+  if (strcmp(algo, "ssh-mldsa87-p384") == 0) {
+    kex->use_hostkey_type = PROXY_SSH_KEY_MLDSA87_P384;
+    return 0;
+  }
+#endif /* HAVE_MLDSA87_OPENSSL, PR_USE_OPENSSL_ECC, HAVE_SHA512_OPENSSL */
 
   pr_trace_msg(trace_channel, 9,
     "unsupported host key algorithm requested: %s", algo);
