@@ -7858,6 +7858,18 @@ static int mldsa87_p384_verify_signed_data(pool *p,
     return -1;
   }
 
+  /* Make sure the key data is long enough for the fixed-size MLDSA87
+   * public key, plus the ECDSA P384 public key which follows it.
+   */
+  if (public_keylen <= MLDSA87_PUBLIC_KEY_SIZE) {
+    (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
+      "invalid MLDSA87-P384 public key length (%lu bytes) from data,"
+      "expected at least %lu bytes", (unsigned long) public_keylen,
+      (unsigned long) MLDSA87_PUBLIC_KEY_SIZE);
+    errno = EINVAL;
+    return -1;
+  }
+
   len = proxy_ssh_msg_read_data(p, &pubkey_data, &pubkey_datalen,
     public_keylen, &public_key);
   if (len == 0) {
