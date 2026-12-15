@@ -6831,10 +6831,26 @@ int proxy_ssh_keys_verify_pubkey_type(pool *p, unsigned char *pubkey_data,
 
   switch (pubkey_type) {
     case PROXY_SSH_KEY_RSA:
+      /* The server told us it was sending an RSA key, but actually provided
+       * data for something else.
+       */
+      if (pkey == NULL) {
+        errno = ENOENT;
+        return -1;
+      }
+
       res = (get_pkey_type(pkey) == EVP_PKEY_RSA);
       break;
 
     case PROXY_SSH_KEY_DSA:
+      /* The server told us it was sending a DSA key, but actually provided
+       * data for something else.
+       */
+      if (pkey == NULL) {
+        errno = ENOENT;
+        return -1;
+      }
+
       res = (get_pkey_type(pkey) == EVP_PKEY_DSA);
       break;
 
@@ -6842,6 +6858,14 @@ int proxy_ssh_keys_verify_pubkey_type(pool *p, unsigned char *pubkey_data,
     case PROXY_SSH_KEY_ECDSA_256:
     case PROXY_SSH_KEY_ECDSA_384:
     case PROXY_SSH_KEY_ECDSA_521:
+      /* The server told us it was sending an ECDSA key, but actually provided
+       * data for something else.
+       */
+      if (pkey == NULL) {
+        errno = ENOENT;
+        return -1;
+      }
+
       if (get_pkey_type(pkey) == EVP_PKEY_EC) {
         EC_KEY *ec;
         int ec_nid;
