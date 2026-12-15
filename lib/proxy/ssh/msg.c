@@ -187,7 +187,7 @@ uint32_t proxy_ssh_msg_read_mpint(pool *p, unsigned char **buf,
 
   ptr = (const unsigned char *) mpint_data;
   if ((ptr[0] & 0x80) != 0) {
-    (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
+    pr_trace_msg(trace_channel, 9, "%s",
       "message format error: negative mpint numbers not supported");
     return 0;
   }
