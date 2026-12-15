@@ -597,6 +597,12 @@ int proxy_ssh_certs_parse_cert(pool *p, unsigned char *cert_data,
   cert_data = buf;
   cert_datalen = buflen;
   len = proxy_ssh_keys_skip_pubkey_data(p, cert_data, cert_datalen);
+  if (len > cert_datalen) {
+    /* Fall through to the error handling below. */
+    errno = EINVAL;
+    len = 0;
+  }
+
   if (len == 0) {
     int xerrno = errno;
 
