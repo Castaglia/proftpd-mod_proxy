@@ -64,8 +64,8 @@
 extern xaset_t *server_list;
 
 /* Note: Should this size be made bigger, in light of larger hostkeys? */
-#define PROXY_SSH_DEFAULT_HOSTKEY_SZ	4096
-#define PROXY_SSH_MAX_SIG_SZ		4096
+#define PROXY_SSH_DEFAULT_HOSTKEY_SZ	8192
+#define PROXY_SSH_MAX_SIG_SZ		8192
 
 struct proxy_ssh_hostkey {
   enum proxy_ssh_key_type_e key_type;
@@ -231,6 +231,8 @@ static int handle_ed448_hostkey(pool *p, const unsigned char *key_data,
 #if defined(HAVE_MLDSA44_OPENSSL) && \
     defined(HAVE_X25519_OPENSSL) && \
     defined(HAVE_SHA512_OPENSSL)
+static int get_mldsa44_ed25519_hostkey_data(pool *p, unsigned char **buf,
+  unsigned char **ptr, uint32_t *buflen, struct proxy_ssh_cert **cert);
 static int handle_mldsa44_ed25519_hostkey(pool *p,
   const unsigned char *key_data, uint32_t key_datalen, const char *file_path,
   const char *agent_path);
@@ -238,6 +240,8 @@ static int handle_mldsa44_ed25519_hostkey(pool *p,
 #if defined(HAVE_MLDSA87_OPENSSL) && \
     defined(PR_USE_OPENSSL_ECC) && \
     defined(HAVE_SHA512_OPENSSL)
+static int get_mldsa87_p384_hostkey_data(pool *p, unsigned char **buf,
+  unsigned char **ptr, uint32_t *buflen, struct proxy_ssh_cert **cert);
 static int handle_mldsa87_p384_hostkey(pool *p,
   const unsigned char *key_data, uint32_t key_datalen, const char *file_path,
   const char *agent_path);
@@ -1945,12 +1949,37 @@ static uint32_t read_pkey_from_data(pool *p, unsigned char *pkey_data,
 #if defined(HAVE_MLDSA44_OPENSSL) && \
     defined(HAVE_X25519_OPENSSL) && \
     defined(HAVE_SHA512_OPENSSL)
-  } else if (strcmp(pkey_type, "ssh-mldsa44-ed25519") == 0) {
+  } else if (strcmp(pkey_type, "ssh-mldsa44-ed25519") == 0 ||
+             strcmp(pkey_type, "ssh-mldsa44-ed25519-cert") == 0) {
     unsigned char *public_key = NULL;
     uint32_t public_keylen = 0;
 
     if (key_type != NULL) {
-      *key_type = PROXY_SSH_KEY_MLDSA44_ED25519;
+      if (strcmp(pkey_type, "ssh-mldsa44-ed25519") == 0) {
+        *key_type = PROXY_SSH_KEY_MLDSA44_ED25519;
+
+      } else {
+        *key_type = PROXY_SSH_KEY_MLDSA44_ED25519_CERT;
+      }
+    }
+
+    /* If we have an SSH MLDSA44-ED25519 certificate, we need to read/skip
+     * the nonce here.
+     */
+    if (strcmp(pkey_type, "ssh-mldsa44-ed25519-cert") == 0) {
+      res = proxy_ssh_certs_read_nonce(p, pkey_data, pkey_datalen, pkey_type,
+        NULL);
+      if (res == 0) {
+        pr_trace_msg(trace_channel, 19,
+          "error reading nonce from %s certificate", pkey_type);
+        (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
+          "error reading %s key: invalid/unsupported key format", pkey_type);
+        return 0;
+      }
+
+      pkey_data += res;
+      pkey_datalen -= res;
+      len += res;
     }
 
     res = proxy_ssh_msg_read_int(p, &pkey_data, &pkey_datalen, &public_keylen);
@@ -1987,12 +2016,37 @@ static uint32_t read_pkey_from_data(pool *p, unsigned char *pkey_data,
 #if defined(HAVE_MLDSA87_OPENSSL) && \
     defined(PR_USE_OPENSSL_ECC) && \
     defined(HAVE_SHA512_OPENSSL)
-  } else if (strcmp(pkey_type, "ssh-mldsa87-p384") == 0) {
+  } else if (strcmp(pkey_type, "ssh-mldsa87-p384") == 0 ||
+             strcmp(pkey_type, "ssh-mldsa87-p384-cert") == 0) {
     unsigned char *public_key = NULL;
     uint32_t public_keylen = 0;
 
     if (key_type != NULL) {
-      *key_type = PROXY_SSH_KEY_MLDSA87_P384;
+      if (strcmp(pkey_type, "ssh-mldsa87-p384") == 0) {
+        *key_type = PROXY_SSH_KEY_MLDSA87_P384;
+
+      } else {
+        *key_type = PROXY_SSH_KEY_MLDSA87_P384_CERT;
+      }
+    }
+
+    /* If we have an SSH MLDSA87-P384 certificate, we need to read/skip the
+     * nonce here.
+     */
+    if (strcmp(pkey_type, "ssh-mldsa87-p384-cert") == 0) {
+      res = proxy_ssh_certs_read_nonce(p, pkey_data, pkey_datalen, pkey_type,
+        NULL);
+      if (res == 0) {
+        pr_trace_msg(trace_channel, 19,
+          "error reading nonce from %s certificate", pkey_type);
+        (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
+          "error reading %s key: invalid/unsupported key format", pkey_type);
+        return 0;
+      }
+
+      pkey_data += res;
+      pkey_datalen -= res;
+      len += res;
     }
 
     res = proxy_ssh_msg_read_int(p, &pkey_data, &pkey_datalen, &public_keylen);
@@ -2149,6 +2203,14 @@ static const char *get_key_type_desc(enum proxy_ssh_key_type_e key_type) {
       key_desc = "ED448-CERT";
       break;
 
+    case PROXY_SSH_KEY_MLDSA44_ED25519_CERT:
+      key_desc = "MLDSA44-ED25519-CERT";
+      break;
+
+    case PROXY_SSH_KEY_MLDSA87_P384_CERT:
+      key_desc = "MLDSA87-P384-CERT";
+      break;
+
     default:
       key_desc = "undefined";
       break;
@@ -2170,6 +2232,8 @@ int proxy_ssh_keys_is_cert_type(enum proxy_ssh_key_type_e key_type) {
     case PROXY_SSH_KEY_ECDSA_521_CERT:
     case PROXY_SSH_KEY_ED25519_CERT:
     case PROXY_SSH_KEY_ED448_CERT:
+    case PROXY_SSH_KEY_MLDSA44_ED25519_CERT:
+    case PROXY_SSH_KEY_MLDSA87_P384_CERT:
       res = TRUE;
       break;
 
@@ -2441,6 +2505,14 @@ const char *proxy_ssh_keys_get_key_type_desc(enum proxy_ssh_key_type_e key_type)
 
     case PROXY_SSH_KEY_ED448_CERT:
       key_desc = "ssh-ed448-cert";
+      break;
+
+    case PROXY_SSH_KEY_MLDSA44_ED25519_CERT:
+      key_desc = "ssh-mldsa44-ed25519-cert";
+      break;
+
+    case PROXY_SSH_KEY_MLDSA87_P384_CERT:
+      key_desc = "ssh-mldsa87-p384-cert";
       break;
 
     default:
@@ -2850,7 +2922,8 @@ static int ed25519_compare_keys(pool *p,
     return -1;
   }
 
-  if (memcmp(remote_pubkey_data, local_pubkey_data, remote_pubkey_datalen) != 0) {
+  if (memcmp(remote_pubkey_data, local_pubkey_data,
+      remote_pubkey_datalen) != 0) {
     res = -1;
   }
 
@@ -2868,13 +2941,56 @@ static int ed448_compare_keys(pool *p,
     return -1;
   }
 
-  if (memcmp(remote_pubkey_data, local_pubkey_data, remote_pubkey_datalen) != 0) {
+  if (memcmp(remote_pubkey_data, local_pubkey_data,
+      remote_pubkey_datalen) != 0) {
     res = -1;
   }
 
   return res;
 }
 #endif /* HAVE_X448_OPENSSL and HAVE_SHA512_OPENSSL */
+
+#if defined(HAVE_MLDSA44_OPENSSL) && \
+    defined(HAVE_X25519_OPENSSL) && \
+    defined(HAVE_SHA512_OPENSSL)
+static int mldsa44_ed25519_compare_keys(pool *p,
+    unsigned char *remote_pubkey_data, uint32_t remote_pubkey_datalen,
+    unsigned char *local_pubkey_data, uint32_t local_pubkey_datalen) {
+  int res = 0;
+
+  if (remote_pubkey_datalen != local_pubkey_datalen) {
+    return -1;
+  }
+
+  if (memcmp(remote_pubkey_data, local_pubkey_data,
+      remote_pubkey_datalen) != 0) {
+    res = -1;
+  }
+
+  return res;
+}
+#endif /* HAVE_MLDSA44_OPENSSL, HAVE_X25519_OPENSSL, HAVE_SHA512_OPENSSL */
+
+#if defined(HAVE_MLDSA87_OPENSSL) && \
+    defined(PR_USE_OPENSSL_ECC) && \
+    defined(HAVE_SHA512_OPENSSL)
+static int mldsa87_p384_compare_keys(pool *p,
+    unsigned char *remote_pubkey_data, uint32_t remote_pubkey_datalen,
+    unsigned char *local_pubkey_data, uint32_t local_pubkey_datalen) {
+  int res = 0;
+
+  if (remote_pubkey_datalen != local_pubkey_datalen) {
+    return -1;
+  }
+
+  if (memcmp(remote_pubkey_data, local_pubkey_data,
+      remote_pubkey_datalen) != 0) {
+    res = -1;
+  }
+
+  return res;
+}
+#endif /* HAVE_MLDSA87_OPENSSL, PR_USE_OPENSSL_ECC, HAVE_SHA512_OPENSSL */
 
 enum proxy_ssh_key_type_e proxy_ssh_keys_get_noncert_key_type(enum proxy_ssh_key_type_e key_type) {
   enum proxy_ssh_key_type_e noncert_key_type = PROXY_SSH_KEY_UNKNOWN;
@@ -2914,6 +3030,14 @@ enum proxy_ssh_key_type_e proxy_ssh_keys_get_noncert_key_type(enum proxy_ssh_key
 
     case PROXY_SSH_KEY_ED448_CERT:
       noncert_key_type = PROXY_SSH_KEY_ED448;
+      break;
+
+    case PROXY_SSH_KEY_MLDSA44_ED25519_CERT:
+      noncert_key_type = PROXY_SSH_KEY_MLDSA44_ED25519;
+      break;
+
+    case PROXY_SSH_KEY_MLDSA87_P384_CERT:
+      noncert_key_type = PROXY_SSH_KEY_MLDSA87_P384;
       break;
 
     default:
@@ -2971,14 +3095,17 @@ int proxy_ssh_keys_compare_keys(pool *p,
 
     remote_raw_key_type = proxy_ssh_keys_get_noncert_key_type(remote_key_type);
 
-    /* Ed25519/Ed448 keys do not have corresponding EVP_PKEY objects,
-     * so their comparisons are done manually.  Which, in turn, means we
-     * need to ensure that their bytes have any cert-specific prefaced bytes,
-     * such as certificate algorithm name and nonce, removed.  After that,
-     * we need to re-add the non-cert key algorithm name prefix.
+    /* Ed25519/Ed448/MLDSA44-ED25519/MLDSA87-P384 certs do not have
+     * corresponding EVP_PKEY objects, so their comparisons are done manually.
+     * Which, in turn, means we need to ensure that their bytes have any
+     * cert-specific prefaced bytes, such as certificate algorithm name and
+     * nonce, removed.  After that, we need to re-add the non-cert key
+     * algorithm name prefix.
      */
     if (remote_key_type == PROXY_SSH_KEY_ED25519_CERT ||
-        remote_key_type == PROXY_SSH_KEY_ED448_CERT) {
+        remote_key_type == PROXY_SSH_KEY_ED448_CERT ||
+        remote_key_type == PROXY_SSH_KEY_MLDSA44_ED25519_CERT ||
+        remote_key_type == PROXY_SSH_KEY_MLDSA87_P384_CERT) {
       char *key_algo = NULL, *pkey_type = NULL;
       uint32_t header_len, nonce_len;
 
@@ -3010,6 +3137,12 @@ int proxy_ssh_keys_compare_keys(pool *p,
 
       } else if (remote_key_type == PROXY_SSH_KEY_ED448_CERT) {
         key_algo = "ssh-ed448";
+
+      } else if (remote_key_type == PROXY_SSH_KEY_MLDSA44_ED25519_CERT) {
+        key_algo = "ssh-mldsa44-ed25519";
+
+      } else if (remote_key_type == PROXY_SSH_KEY_MLDSA87_P384_CERT) {
+        key_algo = "ssh-mldsa87-p384";
       }
 
       if (key_algo != NULL) {
@@ -3110,6 +3243,34 @@ int proxy_ssh_keys_compare_keys(pool *p,
       res = FALSE;
     }
 #endif /* HAVE_X448_OPENSSL and HAVE_SHA512_OPENSSL */
+
+  } else if (remote_key_type == PROXY_SSH_KEY_MLDSA44_ED25519 &&
+             remote_key_type == local_key_type) {
+#if defined(HAVE_MLDSA44_OPENSSL) && \
+    defined(HAVE_X25519_OPENSSL) && \
+    defined(HAVE_SHA512_OPENSSL)
+    if (mldsa44_ed25519_compare_keys(p, remote_pubkey_data,
+        remote_pubkey_datalen, local_pubkey_data, local_pubkey_datalen) == 0) {
+      res = TRUE;
+
+    } else {
+      res = FALSE;
+    }
+#endif /* HAVE_MLDSA44_OPENSSL, HAVE_X25519_OPENSSL, HAVE_SHA512_OPENSSL */
+
+  } else if (remote_key_type == PROXY_SSH_KEY_MLDSA87_P384 &&
+             remote_key_type == local_key_type) {
+#if defined(HAVE_MLDSA87_OPENSSL) && \
+    defined(PR_USE_OPENSSL_ECC) && \
+    defined(HAVE_SHA512_OPENSSL)
+    if (mldsa87_p384_compare_keys(p, remote_pubkey_data, remote_pubkey_datalen,
+        local_pubkey_data, local_pubkey_datalen) == 0) {
+      res = TRUE;
+
+    } else {
+      res = FALSE;
+    }
+#endif /* HAVE_MLDSA87_OPENSSL, PR_USE_OPENSSL_ECC, HAVE_SHA512_OPENSSL */
 
   } else {
     if (pr_trace_get_level(trace_channel) >= 17) {
@@ -3348,6 +3509,22 @@ static int handle_hostcert(pool *p, struct proxy_ssh_cert *cert) {
       break;
 #endif /* HAVE_X448_OPENSSL and HAVE_SHA512_OPENSSL */
 
+#if defined(HAVE_MLDSA44_OPENSSL) && \
+    defined(HAVE_X25519_OPENSSL) && \
+    defined(HAVE_SHA512_OPENSSL)
+    case PROXY_SSH_KEY_MLDSA44_ED25519_CERT:
+      hostkey = mldsa44_ed25519_hostkey;
+      break;
+#endif /* HAVE_MLDSA44_OPENSSL, HAVE_X25519_OPENSSL, HAVE_SHA512_OPENSSL */
+
+#if defined(HAVE_MLDSA87_OPENSSL) && \
+    defined(PR_USE_OPENSSL_ECC) && \
+    defined(HAVE_SHA512_OPENSSL)
+    case PROXY_SSH_KEY_MLDSA87_P384_CERT:
+      hostkey = mldsa87_p384_hostkey;
+      break;
+#endif /* HAVE_MLDSA87_OPENSSL, PR_USE_OPENSSL_ECC, HAVE_SHA512_OPENSSL */
+
     default:
       break;
   }
@@ -3388,8 +3565,8 @@ static int handle_hostcert(pool *p, struct proxy_ssh_cert *cert) {
       proxy_ssh_msg_write_data(&buf, &buflen, hostkey->ed25519_public_key,
         hostkey->ed25519_public_keylen, TRUE);
 
-      if (proxy_ssh_keys_compare_keys(tmp_pool, ptr, (bufsz - buflen),
-          cert->pubkey_data, cert->pubkey_datalen) == 0) {
+      if (proxy_ssh_keys_compare_keys(tmp_pool, cert->pubkey_data,
+          cert->pubkey_datalen, ptr, (bufsz - buflen)) == TRUE) {
         hostkey->cert = cert;
         pr_trace_msg(trace_channel, 17,
           "matching HostKey found for %s certificate", cert->pubkey_algo);
@@ -3412,8 +3589,8 @@ static int handle_hostcert(pool *p, struct proxy_ssh_cert *cert) {
       proxy_ssh_msg_write_data(&buf, &buflen, hostkey->ed448_public_key,
         hostkey->ed448_public_keylen, TRUE);
 
-      if (proxy_ssh_keys_compare_keys(tmp_pool, ptr, (bufsz - buflen),
-          cert->pubkey_data, cert->pubkey_datalen) == 0) {
+      if (proxy_ssh_keys_compare_keys(tmp_pool, cert->pubkey_data,
+          cert->pubkey_datalen, ptr, (bufsz - buflen)) == TRUE) {
         hostkey->cert = cert;
         pr_trace_msg(trace_channel, 17,
           "matching HostKey found for %s certificate", cert->pubkey_algo);
@@ -3424,6 +3601,71 @@ static int handle_hostcert(pool *p, struct proxy_ssh_cert *cert) {
       }
       break;
     }
+
+#if defined(HAVE_MLDSA44_OPENSSL) && \
+    defined(HAVE_X25519_OPENSSL) && \
+    defined(HAVE_SHA512_OPENSSL)
+    case PROXY_SSH_KEY_MLDSA44_ED25519_CERT: {
+      int res;
+      unsigned char *buf, *ptr;
+      uint32_t bufsz, buflen;
+
+      buflen = bufsz = 8192;
+      ptr = buf = palloc(tmp_pool, bufsz);
+
+      res = get_mldsa44_ed25519_hostkey_data(tmp_pool, &buf, &ptr, &buflen,
+        NULL);
+      if (res == 0) {
+        if (proxy_ssh_keys_compare_keys(tmp_pool, cert->pubkey_data,
+            cert->pubkey_datalen, ptr, (bufsz - buflen)) == TRUE) {
+          hostkey->cert = cert;
+          pr_trace_msg(trace_channel, 17,
+            "matching HostKey found for %s certificate", cert->pubkey_algo);
+
+        } else {
+          pr_trace_msg(trace_channel, 11,
+            "no matching HostKey found for %s certificate", cert->pubkey_algo);
+        }
+
+      } else {
+        pr_trace_msg(trace_channel, 11,
+          "no matching HostKey found for %s certificate", cert->pubkey_algo);
+      }
+      break;
+    }
+#endif /* HAVE_MLDSA44_OPENSSL, HAVE_X25519_OPENSSL, HAVE_SHA512_OPENSSL */
+
+#if defined(HAVE_MLDSA44_OPENSSL) && \
+    defined(PR_USE_OPENSSL_ECC) && \
+    defined(HAVE_SHA512_OPENSSL)
+    case PROXY_SSH_KEY_MLDSA87_P384_CERT: {
+      int res;
+      unsigned char *buf, *ptr;
+      uint32_t bufsz, buflen;
+
+      buflen = bufsz = 16384;
+      ptr = buf = palloc(tmp_pool, bufsz);
+
+      res = get_mldsa87_p384_hostkey_data(tmp_pool, &buf, &ptr, &buflen, NULL);
+      if (res == 0) {
+        if (proxy_ssh_keys_compare_keys(tmp_pool, cert->pubkey_data,
+            cert->pubkey_datalen, ptr, (bufsz - buflen)) == TRUE) {
+          hostkey->cert = cert;
+          pr_trace_msg(trace_channel, 17,
+            "matching HostKey found for %s certificate", cert->pubkey_algo);
+
+        } else {
+          pr_trace_msg(trace_channel, 11,
+            "no matching HostKey found for %s certificate", cert->pubkey_algo);
+        }
+
+      } else {
+        pr_trace_msg(trace_channel, 11,
+          "no matching HostKey found for %s certificate", cert->pubkey_algo);
+      }
+      break;
+    }
+#endif /* HAVE_MLDSA87_OPENSSL, PR_USE_OPENSSL_ECC, HAVE_SHA512_OPENSSL */
 
     default:
       /* Non-certificate types are ignored here; we shouldn't see them. */
@@ -4132,6 +4374,14 @@ static int deserialize_openssh_private_key(pool *p, const char *path,
 
     case PROXY_SSH_KEY_ED448:
       pkey_type = "ssh-ed448";
+      break;
+
+    case PROXY_SSH_KEY_MLDSA44_ED25519:
+      pkey_type = "ssh-mldsa44-ed25519";
+      break;
+
+    case PROXY_SSH_KEY_MLDSA87_P384:
+      pkey_type = "ssh-mldsa87-p384";
       break;
 
     case PROXY_SSH_KEY_UNKNOWN:
@@ -5857,7 +6107,7 @@ static int get_ed448_hostkey_data(pool *p, unsigned char **buf,
     defined(HAVE_X25519_OPENSSL) && \
     defined(HAVE_SHA512_OPENSSL)
 static int get_mldsa44_ed25519_hostkey_data(pool *p, unsigned char **buf,
-    unsigned char **ptr, uint32_t *buflen) {
+    unsigned char **ptr, uint32_t *buflen, struct proxy_ssh_cert **cert) {
   unsigned char *mldsa44_public_key = NULL;
   size_t mldsa44_public_keylen = 0;
 
@@ -5882,6 +6132,10 @@ static int get_mldsa44_ed25519_hostkey_data(pool *p, unsigned char **buf,
     mldsa44_ed25519_hostkey->ed25519_public_key,
     mldsa44_ed25519_hostkey->ed25519_public_keylen, FALSE);
 
+  if (mldsa44_ed25519_hostkey->cert != NULL) {
+    *cert = mldsa44_ed25519_hostkey->cert;
+  }
+
   return 0;
 }
 #endif /* HAVE_MLDSA44_OPENSSL, HAVE_X25519_OPENSSL, HAVE_SHA512_OPENSSL */
@@ -5890,7 +6144,7 @@ static int get_mldsa44_ed25519_hostkey_data(pool *p, unsigned char **buf,
     defined(PR_USE_OPENSSL_ECC) && \
     defined(HAVE_SHA512_OPENSSL)
 static int get_mldsa87_p384_hostkey_data(pool *p, unsigned char **buf,
-    unsigned char **ptr, uint32_t *buflen) {
+    unsigned char **ptr, uint32_t *buflen, struct proxy_ssh_cert **cert) {
   unsigned char *mldsa87_public_key = NULL, *p384_public_key = NULL, *tmp_ptr;
   size_t mldsa87_public_keylen = 0;
   uint32_t p384_public_keysz, p384_public_keylen = 0, tmp_len;
@@ -5937,6 +6191,10 @@ static int get_mldsa87_p384_hostkey_data(pool *p, unsigned char **buf,
   proxy_ssh_msg_write_data(buf, buflen, p384_public_key,
     p384_public_keylen, FALSE);
 
+  if (mldsa87_p384_hostkey->cert != NULL) {
+    *cert = mldsa87_p384_hostkey->cert;
+  }
+
   return 0;
 }
 #endif /* HAVE_MLDSA44_OPENSSL, HAVE_X25519_OPENSSL, HAVE_SHA512_OPENSSL */
@@ -5971,6 +6229,22 @@ int proxy_ssh_keys_have_hostkey(enum proxy_ssh_key_type_e key_type) {
       return 0;
     }
 #endif /* HAVE_X448_OPENSSL and HAVE_SHA512_OPENSSL */
+
+#if defined(HAVE_MLDSA44_OPENSSL) && \
+    defined(HAVE_X25519_OPENSSL) && \
+    defined(HAVE_SHA512_OPENSSL)
+    if (mldsa44_ed25519_hostkey != NULL) {
+      return 0;
+    }
+#endif /* HAVE_MLDSA44_OPENSSL, HAVE_X25519_OPENSSL, HAVE_SHA512_OPENSSL */
+
+#if defined(HAVE_MLDSA87_OPENSSL) && \
+    defined(PR_USE_OPENSSL_ECC) && \
+    defined(HAVE_SHA512_OPENSSL)
+    if (mldsa87_p384_hostkey != NULL) {
+      return 0;
+    }
+#endif /* HAVE_MLDSA44_OPENSSL, HAVE_X25519_OPENSSL, HAVE_SHA512_OPENSSL */
 
     errno = ENOENT;
     return -1;
@@ -6026,6 +6300,26 @@ int proxy_ssh_keys_have_hostkey(enum proxy_ssh_key_type_e key_type) {
       }
       break;
 #endif /* HAVE_X448_OPENSSL and HAVE_SHA512_OPENSSL */
+
+#if defined(HAVE_MLDSA44_OPENSSL) && \
+    defined(HAVE_X25519_OPENSSL) && \
+    defined(HAVE_SHA512_OPENSSL)
+    case PROXY_SSH_KEY_MLDSA44_ED25519:
+      if (mldsa44_ed25519_hostkey != NULL) {
+        return 0;
+      }
+      break;
+#endif /* HAVE_MLDSA44_OPENSSL, HAVE_X25519_OPENSSL, HAVE_SHA512_OPENSSL */
+
+#if defined(HAVE_MLDSA87_OPENSSL) && \
+    defined(PR_USE_OPENSSL_ECC) && \
+    defined(HAVE_SHA512_OPENSSL)
+    case PROXY_SSH_KEY_MLDSA87_P384:
+      if (mldsa87_p384_hostkey != NULL) {
+        return 0;
+      }
+      break;
+#endif /* HAVE_MLDSA44_OPENSSL, HAVE_X25519_OPENSSL, HAVE_SHA512_OPENSSL */
 
     default:
       break;
@@ -6129,7 +6423,8 @@ const unsigned char *proxy_ssh_keys_get_hostkey_data(pool *p,
     defined(HAVE_X25519_OPENSSL) && \
     defined(HAVE_SHA512_OPENSSL)
     case PROXY_SSH_KEY_MLDSA44_ED25519: {
-      res = get_mldsa44_ed25519_hostkey_data(p, &buf, &ptr, &buflen);
+      res = get_mldsa44_ed25519_hostkey_data(p, &buf, &ptr, &buflen,
+        (struct proxy_ssh_cert **) cert);
       if (res < 0) {
         return NULL;
       }
@@ -6142,7 +6437,8 @@ const unsigned char *proxy_ssh_keys_get_hostkey_data(pool *p,
     defined(PR_USE_OPENSSL_ECC) && \
     defined(HAVE_SHA512_OPENSSL)
     case PROXY_SSH_KEY_MLDSA87_P384: {
-      res = get_mldsa87_p384_hostkey_data(p, &buf, &ptr, &buflen);
+      res = get_mldsa87_p384_hostkey_data(p, &buf, &ptr, &buflen,
+        (struct proxy_ssh_cert **) cert);
       if (res < 0) {
         return NULL;
       }
@@ -6712,6 +7008,544 @@ static const unsigned char *ed448_sign_data(pool *p,
 }
 #endif /* HAVE_X448_OPENSSL and HAVE_SHA512_OPENSSL */
 
+#if defined(HAVE_MLDSA44_OPENSSL) && \
+    defined(HAVE_X25519_OPENSSL) && \
+    defined(HAVE_SHA512_OPENSSL)
+static const unsigned char *mldsa44_ed25519_sign_data(pool *p,
+    const unsigned char *data, size_t datalen, size_t *siglen) {
+  unsigned char hash[EVP_MAX_MD_SIZE], *buf, *ptr,
+    *mldsa_sigbuf, *ed25519_sigbuf;
+  uint32_t bufsz, buflen;
+  EVP_MD_CTX *md_ctx;
+  EVP_PKEY_CTX *pkey_ctx = NULL;
+  EVP_PKEY *pkey = NULL;
+  EVP_SIGNATURE *sig_algo = NULL;
+  OSSL_PARAM params[2];
+  unsigned int hash_len = 0;
+  const char *text;
+  size_t textlen;
+  size_t mldsa_sigbuflen, mldsa_sigbufsz, ed25519_sigbuflen, ed25519_sigbufsz;
+
+  if (mldsa44_ed25519_hostkey->agent_path != NULL) {
+    unsigned char *key;
+    size_t keylen;
+
+    /* The SSH agent expects an SSH encoded MLDSA44-ED25519 public key,
+     * not just the raw public key bytes.
+     *
+     * string "ssh-mldsa44-ed25519" (19 bytes text + 4 length prefix) + 1344
+     */
+    buflen = bufsz = 1536;
+    ptr = buf = palloc(p, bufsz);
+
+    proxy_ssh_msg_write_string(&buf, &buflen, "ssh-mldsa44-ed25519");
+    proxy_ssh_msg_write_int(&buf, &buflen, 1344);
+
+    keylen = MLDSA44_PUBLIC_KEY_SIZE;
+    key = palloc(p, keylen);
+
+    if (EVP_PKEY_get_raw_public_key(mldsa44_ed25519_hostkey->pkey, key,
+        &keylen) != 1) {
+      (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
+        "error obtaining MLDSA44 public key: %s",
+        proxy_ssh_crypto_get_errors());
+      return NULL;
+    }
+
+    proxy_ssh_msg_write_data(&buf, &buflen, key, keylen, FALSE);
+    proxy_ssh_msg_write_data(&buf, &buflen,
+      mldsa44_ed25519_hostkey->ed25519_public_key,
+      mldsa44_ed25519_hostkey->ed25519_public_keylen, FALSE);
+
+    return agent_sign_data(p, mldsa44_ed25519_hostkey->agent_path, ptr,
+      (bufsz - buflen), data, datalen, siglen, 0);
+  }
+
+  /* First we have to compute the SHA512 digest of the original data. */
+
+  md_ctx = EVP_MD_CTX_new();
+  if (md_ctx == NULL) {
+    (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
+      "error allocating digest context: %s", proxy_ssh_crypto_get_errors());
+    return NULL;
+  }
+
+  if (EVP_DigestInit_ex(md_ctx, EVP_sha512(), NULL) != 1) {
+    (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
+      "error initializing digest context: %s", proxy_ssh_crypto_get_errors());
+    EVP_MD_CTX_free(md_ctx);
+    return NULL;
+  }
+
+  if (EVP_DigestUpdate(md_ctx, data, datalen) != 1) {
+    (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
+      "error updating digest context: %s", proxy_ssh_crypto_get_errors());
+    EVP_MD_CTX_free(md_ctx);
+    return NULL;
+  }
+
+  if (EVP_DigestFinal_ex(md_ctx, hash, &hash_len) != 1) {
+    (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
+      "error finalizing digest context: %s", proxy_ssh_crypto_get_errors());
+    EVP_MD_CTX_free(md_ctx);
+    return NULL;
+  }
+
+  EVP_MD_CTX_free(md_ctx);
+
+  /* Next, we construct data to be signed by our MLDSA44/Ed25519 keys:
+   *
+   *   "CompositeAlgorithmSignatures2025" (32 bytes) +
+   *   "COMPSIG-MLDSA44-Ed25519-SHA512"   (30 bytes) +
+   *   (ctx len)                          (1 byte)   +
+   *   ctx                                (currently zero) +
+   *   SHA512 hash                        (64 bytes)
+   *
+   * 256 bytes should do, for now.
+   */
+
+  bufsz = buflen = 256;
+  ptr = buf = palloc(p, buflen);
+
+  text = "CompositeAlgorithmSignatures2025";
+  textlen = strlen(text);
+  memcpy(buf, text, textlen);
+  buf += textlen;
+  buflen -= textlen;
+
+  text = "COMPSIG-MLDSA44-Ed25519-SHA512";
+  textlen = strlen(text);
+  memcpy(buf, text, textlen);
+  buf += textlen;
+  buflen -= textlen;
+
+  /* No context, for now. */
+  buf[0] = 0;
+  buf += 1;
+  buflen -= 1;
+
+  memcpy(buf, hash, hash_len);
+  buf += hash_len;
+  buflen -= hash_len;
+
+  /* Now do the MLDSA44 signing. */
+
+  pkey_ctx = EVP_PKEY_CTX_new_from_pkey(NULL, mldsa44_ed25519_hostkey->pkey,
+    NULL);
+  if (pkey_ctx == NULL) {
+    (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
+      "error initializing MLDSA44 key context: %s",
+      proxy_ssh_crypto_get_errors());
+    return NULL;
+  }
+
+  sig_algo = EVP_SIGNATURE_fetch(NULL, "ML-DSA-44", NULL);
+  if (sig_algo == NULL) {
+    (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
+      "unable to fetch MLDSA44 signature algorithm: %s",
+      proxy_ssh_crypto_get_errors());
+    EVP_PKEY_CTX_free(pkey_ctx);
+    return NULL;
+  }
+
+  /* We also provide the label to the MLDSA44 signing function. */
+  text = "COMPSIG-MLDSA44-Ed25519-SHA512";
+  textlen = strlen(text);
+
+  params[0] = OSSL_PARAM_construct_octet_string(
+    OSSL_SIGNATURE_PARAM_CONTEXT_STRING, (unsigned char *) text, textlen);
+  params[1] = OSSL_PARAM_construct_end();
+
+  if (EVP_PKEY_sign_message_init(pkey_ctx, sig_algo, params) != 1) {
+    (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
+      "error initializing MLDSA44 signing context: %s",
+      proxy_ssh_crypto_get_errors());
+    EVP_PKEY_CTX_free(pkey_ctx);
+    EVP_SIGNATURE_free(sig_algo);
+    return NULL;
+  }
+
+  /* Obtain the required signature length by passing a NULL buffer. */
+  if (EVP_PKEY_sign(pkey_ctx, NULL, &mldsa_sigbufsz,
+      ptr, (bufsz - buflen)) != 1) {
+    (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
+      "error computing MLDSA44 signature length: %s",
+      proxy_ssh_crypto_get_errors());
+    EVP_PKEY_CTX_free(pkey_ctx);
+    EVP_SIGNATURE_free(sig_algo);
+    return NULL;
+  }
+
+  mldsa_sigbuflen = mldsa_sigbufsz;
+  mldsa_sigbuf = palloc(p, mldsa_sigbufsz);
+
+  if (EVP_PKEY_sign(pkey_ctx, mldsa_sigbuf, &mldsa_sigbuflen,
+      ptr, (bufsz - buflen)) != 1) {
+    (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
+      "error obtaining MLDSA44 signature: %s", proxy_ssh_crypto_get_errors());
+    EVP_PKEY_CTX_free(pkey_ctx);
+    EVP_SIGNATURE_free(sig_algo);
+    return NULL;
+  }
+
+  EVP_PKEY_CTX_free(pkey_ctx);
+  EVP_SIGNATURE_free(sig_algo);
+
+  /* And now the Ed25519 signing. */
+
+  pkey = EVP_PKEY_new_raw_private_key(EVP_PKEY_ED25519, NULL,
+    mldsa44_ed25519_hostkey->ed25519_secret_key,
+    mldsa44_ed25519_hostkey->ed25519_secret_keylen);
+  if (pkey == NULL) {
+    (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
+      "error initializing Ed25519 private key: %s",
+      proxy_ssh_crypto_get_errors());
+    return NULL;
+  }
+
+  md_ctx = EVP_MD_CTX_new();
+  if (md_ctx == NULL) {
+    (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
+      "error allocating Ed25519 signing context: %s",
+      proxy_ssh_crypto_get_errors());
+    EVP_PKEY_free(pkey);
+    return NULL;
+  }
+
+  if (EVP_DigestSignInit(md_ctx, NULL, NULL, NULL, pkey) != 1) {
+    (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
+      "error initializing Ed25519 signing context: %s",
+      proxy_ssh_crypto_get_errors());
+    EVP_MD_CTX_free(md_ctx);
+    EVP_PKEY_free(pkey);
+    return NULL;
+  }
+
+  /* Obtain the required signature length by passing a NULL buffer. */
+  if (EVP_DigestSign(md_ctx, NULL, &ed25519_sigbufsz,
+      ptr, (bufsz - buflen)) != 1) {
+    (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
+      "error computing Ed25519 signature length: %s",
+      proxy_ssh_crypto_get_errors());
+    EVP_MD_CTX_free(md_ctx);
+    EVP_PKEY_free(pkey);
+    return NULL;
+  }
+
+  ed25519_sigbuflen = ed25519_sigbufsz;
+  ed25519_sigbuf = palloc(p, ed25519_sigbufsz);
+
+  if (EVP_DigestSign(md_ctx, ed25519_sigbuf, &ed25519_sigbuflen,
+      ptr, (bufsz - buflen)) != 1) {
+    (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
+      "error obtaining Ed25519 signature: %s", proxy_ssh_crypto_get_errors());
+    EVP_MD_CTX_free(md_ctx);
+    EVP_PKEY_free(pkey);
+    return NULL;
+  }
+
+  EVP_MD_CTX_free(md_ctx);
+  EVP_PKEY_free(pkey);
+
+  /* XXX Is this buffer large enough?  Too large? */
+  buflen = bufsz = PROXY_SSH_MAX_SIG_SZ;
+  ptr = buf = palloc(p, bufsz);
+
+  /* Now build up the signature, SSH2-style */
+  proxy_ssh_msg_write_string(&buf, &buflen, "ssh-mldsa44-ed25519");
+  proxy_ssh_msg_write_int(&buf, &buflen, mldsa_sigbuflen + ed25519_sigbuflen);
+
+  /* MLDSA44 signature data: 2420 bytes. */
+  proxy_ssh_msg_write_data(&buf, &buflen, mldsa_sigbuf, mldsa_sigbuflen, FALSE);
+
+  /* Ed25519 signature data: 64 bytes. */
+  proxy_ssh_msg_write_data(&buf, &buflen, ed25519_sigbuf, ed25519_sigbuflen,
+    FALSE);
+
+  pr_memscrub(mldsa_sigbuf, mldsa_sigbufsz);
+  pr_memscrub(ed25519_sigbuf, ed25519_sigbufsz);
+
+  /* At this point, buflen is the amount remaining in the allocated buffer.
+   * So the total length of the signed data is the buffer size, minus those
+   * remaining unused bytes.
+   */
+  *siglen = (bufsz - buflen);
+  return ptr;
+}
+#endif /* HAVE_MLDSA44_OPENSSL, HAVE_X25519_OPENSSL, HAVE_SHA512_OPENSSL */
+
+#if defined(HAVE_MLDSA87_OPENSSL) && \
+    defined(PR_USE_OPENSSL_ECC) && \
+    defined(HAVE_SHA512_OPENSSL)
+static const unsigned char *mldsa87_p384_sign_data(pool *p,
+    const unsigned char *data, size_t datalen, size_t *siglen) {
+  unsigned char hash[EVP_MAX_MD_SIZE], *buf, *ptr,
+    *mldsa_sigbuf, *p384_sigbuf, *p384_sigptr, *ecdsa_sigbuf;
+  uint32_t bufsz, buflen;
+  EVP_MD_CTX *md_ctx;
+  EVP_PKEY_CTX *pkey_ctx = NULL;
+  EVP_SIGNATURE *sig_algo = NULL;
+  OSSL_PARAM params[2];
+  ECDSA_SIG *ecdsa_sig = NULL;
+  const BIGNUM *sig_r = NULL, *sig_s = NULL;
+  unsigned int hash_len = 0;
+  const char *text;
+  size_t textlen;
+  const unsigned char *ecdsa_sigptr = NULL;
+  size_t ecdsa_sigbufsz, mldsa_sigbuflen, mldsa_sigbufsz;
+  uint32_t p384_sigbuflen, p384_sigbufsz, len;
+
+  if (mldsa87_p384_hostkey->agent_path != NULL) {
+    int res;
+
+    /* The SSH agent expects an SSH encoded MLDSA87-P384 public key, not just
+     * the raw public key bytes.
+     *
+     * Why not use get_mldsa87_p384_hostkey_data()?
+     */
+    buflen = bufsz = 8192;
+    ptr = buf = palloc(p, bufsz);
+
+    res = get_mldsa87_p384_hostkey_data(p, &buf, &ptr, &buflen, NULL);
+    if (res < 0) {
+      return NULL;
+    }
+
+    return agent_sign_data(p, mldsa87_p384_hostkey->agent_path, ptr,
+      (bufsz - buflen), data, datalen, siglen, 0);
+  }
+
+  /* First we have to compute the SHA512 digest of the original data. */
+
+  md_ctx = EVP_MD_CTX_new();
+  if (md_ctx == NULL) {
+    (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
+      "error allocating digest context: %s", proxy_ssh_crypto_get_errors());
+    return NULL;
+  }
+
+  if (EVP_DigestInit_ex(md_ctx, EVP_sha512(), NULL) != 1) {
+    (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
+      "error initializing digest context: %s", proxy_ssh_crypto_get_errors());
+    EVP_MD_CTX_free(md_ctx);
+    return NULL;
+  }
+
+  if (EVP_DigestUpdate(md_ctx, data, datalen) != 1) {
+    (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
+      "error updating digest context: %s", proxy_ssh_crypto_get_errors());
+    EVP_MD_CTX_free(md_ctx);
+    return NULL;
+  }
+
+  if (EVP_DigestFinal_ex(md_ctx, hash, &hash_len) != 1) {
+    (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
+      "error finalizing digest context: %s", proxy_ssh_crypto_get_errors());
+    EVP_MD_CTX_free(md_ctx);
+    return NULL;
+  }
+
+  EVP_MD_CTX_free(md_ctx);
+
+  /* Next, we construct data to be signed by our MLDSA87/P384 keys:
+   *
+   *   "CompositeAlgorithmSignatures2025"  (32 bytes) +
+   *   "COMPSIG-MLDSA87-ECDSA-P384-SHA512" (33 bytes) +
+   *   (ctx len)                           (1 byte)   +
+   *   ctx                                 (currently zero) +
+   *   SHA512 hash                         (64 bytes)
+   *
+   * 256 bytes should do, for now.
+   */
+
+  bufsz = buflen = 256;
+  ptr = buf = palloc(p, buflen);
+
+  text = "CompositeAlgorithmSignatures2025";
+  textlen = strlen(text);
+  memcpy(buf, text, textlen);
+  buf += textlen;
+  buflen -= textlen;
+
+  text = "COMPSIG-MLDSA87-ECDSA-P384-SHA512";
+  textlen = strlen(text);
+  memcpy(buf, text, textlen);
+  buf += textlen;
+  buflen -= textlen;
+
+  /* No context, for now. */
+  buf[0] = 0;
+  buf += 1;
+  buflen -= 1;
+
+  memcpy(buf, hash, hash_len);
+  buf += hash_len;
+  buflen -= hash_len;
+
+  /* Now do the MLDSA87 signing. */
+
+  pkey_ctx = EVP_PKEY_CTX_new_from_pkey(NULL, mldsa87_p384_hostkey->pkey, NULL);
+  if (pkey_ctx == NULL) {
+    (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
+      "error initializing MLDSA87 key context: %s",
+      proxy_ssh_crypto_get_errors());
+    return NULL;
+  }
+
+  sig_algo = EVP_SIGNATURE_fetch(NULL, "ML-DSA-87", NULL);
+  if (sig_algo == NULL) {
+    (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
+      "unable to fetch MLDSA87 signature algorithm: %s",
+      proxy_ssh_crypto_get_errors());
+    EVP_PKEY_CTX_free(pkey_ctx);
+    return NULL;
+  }
+
+  /* We also provide the label to the MLDSA87 signing function. */
+  text = "COMPSIG-MLDSA87-ECDSA-P384-SHA512";
+  textlen = strlen(text);
+
+  params[0] = OSSL_PARAM_construct_octet_string(
+    OSSL_SIGNATURE_PARAM_CONTEXT_STRING, (unsigned char *) text, textlen);
+  params[1] = OSSL_PARAM_construct_end();
+
+  if (EVP_PKEY_sign_message_init(pkey_ctx, sig_algo, params) != 1) {
+    (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
+      "error initializing MLDSA87 signing context: %s",
+      proxy_ssh_crypto_get_errors());
+    EVP_PKEY_CTX_free(pkey_ctx);
+    EVP_SIGNATURE_free(sig_algo);
+    return NULL;
+  }
+
+  /* Obtain the required signature length by passing a NULL buffer. */
+  if (EVP_PKEY_sign(pkey_ctx, NULL, &mldsa_sigbufsz,
+      ptr, (bufsz - buflen)) != 1) {
+    (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
+      "error computing MLDSA87 signature length: %s",
+      proxy_ssh_crypto_get_errors());
+    EVP_PKEY_CTX_free(pkey_ctx);
+    EVP_SIGNATURE_free(sig_algo);
+    return NULL;
+  }
+
+  mldsa_sigbuflen = mldsa_sigbufsz;
+  mldsa_sigbuf = palloc(p, mldsa_sigbufsz);
+
+  if (EVP_PKEY_sign(pkey_ctx, mldsa_sigbuf, &mldsa_sigbuflen,
+      ptr, (bufsz - buflen)) != 1) {
+    (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
+      "error obtaining MLDSA87 signature: %s", proxy_ssh_crypto_get_errors());
+    EVP_PKEY_CTX_free(pkey_ctx);
+    EVP_SIGNATURE_free(sig_algo);
+    return NULL;
+  }
+
+  EVP_PKEY_CTX_free(pkey_ctx);
+  EVP_SIGNATURE_free(sig_algo);
+
+  /* And now the P384 signing. */
+
+  md_ctx = EVP_MD_CTX_new();
+  if (md_ctx == NULL) {
+    (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
+      "error allocating P384 signing context: %s",
+      proxy_ssh_crypto_get_errors());
+    return NULL;
+  }
+
+  if (EVP_DigestSignInit(md_ctx, NULL, EVP_sha384(), NULL,
+      mldsa87_p384_hostkey->pkey2) != 1) {
+    (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
+      "error initializing P384 signing context: %s",
+      proxy_ssh_crypto_get_errors());
+    EVP_MD_CTX_free(md_ctx);
+    return NULL;
+  }
+
+  if (EVP_DigestSign(md_ctx, NULL, &ecdsa_sigbufsz, ptr,
+      (bufsz - buflen)) != 1) {
+    (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
+      "error querying P384 signature length: %s",
+      proxy_ssh_crypto_get_errors());
+    EVP_MD_CTX_free(md_ctx);
+    return NULL;
+  }
+
+  ecdsa_sigbuf = palloc(p, ecdsa_sigbufsz);
+  if (EVP_DigestSign(md_ctx, ecdsa_sigbuf, &ecdsa_sigbufsz, ptr,
+      (bufsz - buflen)) != 1) {
+    (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
+      "error obtaining P384 signature: %s", proxy_ssh_crypto_get_errors());
+    EVP_MD_CTX_free(md_ctx);
+    return NULL;
+  }
+
+  EVP_MD_CTX_free(md_ctx);
+
+  /* Now we have to parse the provided signature into an ECDSA_SIG, in order
+   * to get the R, S components required.
+   */
+  ecdsa_sigptr = ecdsa_sigbuf;
+  ecdsa_sig = d2i_ECDSA_SIG(NULL, &ecdsa_sigptr, ecdsa_sigbufsz);
+  if (ecdsa_sig == NULL) {
+    (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
+      "error parsing ECDSA signature: %s", proxy_ssh_crypto_get_errors());
+    return NULL;
+  }
+
+  ECDSA_SIG_get0(ecdsa_sig, &sig_r, &sig_s);
+
+  if (sig_r == NULL ||
+      sig_s == NULL) {
+    (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
+      "error obtaining ECDSA signature components: %s",
+      proxy_ssh_crypto_get_errors());
+    ECDSA_SIG_free(ecdsa_sig);
+    return NULL;
+  }
+
+  /* XXX Is this buffer large enough?  Too large? */
+  p384_sigbufsz = p384_sigbuflen = 512;
+  p384_sigptr = p384_sigbuf = palloc(p, p384_sigbufsz);
+
+  if (proxy_ssh_msg_write_mpint(&p384_sigbuf, &p384_sigbuflen, sig_r) == 0) {
+    pr_trace_msg(trace_channel, 19, "error writing P384 signature R: %s",
+      strerror(errno));
+  }
+
+  if (proxy_ssh_msg_write_mpint(&p384_sigbuf, &p384_sigbuflen, sig_s) == 0) {
+    pr_trace_msg(trace_channel, 19, "error writing P384 signature S: %s",
+      strerror(errno));
+  }
+
+  ECDSA_SIG_free(ecdsa_sig);
+
+  len = p384_sigbufsz - p384_sigbuflen;
+  p384_sigbuflen = len;
+
+  /* XXX Is this buffer large enough?  Too large? */
+  buflen = bufsz = PROXY_SSH_MAX_SIG_SZ;
+  ptr = buf = palloc(p, bufsz);
+
+  /* Now build up the signature, SSH2-style */
+  proxy_ssh_msg_write_string(&buf, &buflen, "ssh-mldsa87-p384");
+  proxy_ssh_msg_write_int(&buf, &buflen, mldsa_sigbuflen + p384_sigbuflen);
+  proxy_ssh_msg_write_data(&buf, &buflen, mldsa_sigbuf, mldsa_sigbuflen, FALSE);
+  proxy_ssh_msg_write_data(&buf, &buflen, p384_sigptr, p384_sigbuflen, FALSE);
+
+  pr_memscrub(mldsa_sigbuf, mldsa_sigbufsz);
+  pr_memscrub(p384_sigptr, p384_sigbufsz);
+
+  /* At this point, buflen is the amount remaining in the allocated buffer.
+   * So the total length of the signed data is the buffer size, minus those
+   * remaining unused bytes.
+   */
+  *siglen = (bufsz - buflen);
+  return ptr;
+}
+#endif /* HAVE_MLDSA87_OPENSSL, PR_USE_OPENSSL_ECC, HAVE_SHA512_OPENSSL */
+
 const unsigned char *proxy_ssh_keys_sign_data(pool *p,
     enum proxy_ssh_key_type_e key_type, const unsigned char *data,
     size_t datalen, size_t *siglen) {
@@ -6767,6 +7601,22 @@ const unsigned char *proxy_ssh_keys_sign_data(pool *p,
       res = ed448_sign_data(p, data, datalen, siglen);
       break;
 #endif /* HAVE_X448_OPENSSL and HAVE_SHA512_OPENSSL */
+
+#if defined(HAVE_MLDSA44_OPENSSL) && \
+    defined(HAVE_X25519_OPENSSL) && \
+    defined(HAVE_SHA512_OPENSSL)
+    case PROXY_SSH_KEY_MLDSA44_ED25519:
+      res = mldsa44_ed25519_sign_data(p, data, datalen, siglen);
+      break;
+#endif /* HAVE_MLDSA44_OPENSSL, HAVE_X25519_OPENSSL, HAVE_SHA512_OPENSSL */
+
+#if defined(HAVE_MLDSA87_OPENSSL) && \
+    defined(PR_USE_OPENSSL_ECC) && \
+    defined(HAVE_SHA512_OPENSSL)
+    case PROXY_SSH_KEY_MLDSA87_P384:
+      res = mldsa87_p384_sign_data(p, data, datalen, siglen);
+      break;
+#endif /* HAVE_MLDSA87_OPENSSL, PR_USE_OPENSSL_ECC, HAVE_SHA512_OPENSSL */
 
     default:
       (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
@@ -7603,11 +8453,32 @@ static int mldsa44_ed25519_verify_signed_data(pool *p,
     return -1;
   }
 
-  if (strcmp(pkey_type, "ssh-mldsa44-ed25519") != 0) {
+  if (strcmp(pkey_type, "ssh-mldsa44-ed25519") != 0 &&
+      strcmp(pkey_type, "ssh-mldsa44-ed25519-cert") != 0) {
     pr_trace_msg(trace_channel, 17, "public key type '%s' does not match "
-      "expected key type 'ssh-mldsa44-ed25519'", pkey_type);
+      "expected key types 'ssh-mldsa44-ed25519', 'ssh-mldsa44-ed25519-cert'",
+      pkey_type);
     errno = EINVAL;
     return -1;
+  }
+
+  /* If we have an SSH MLDSA44-ED25519 certificate, we need to read/skip the
+   * nonce here.
+   */
+  if (strcmp(pkey_type, "ssh-mldsa44-ed25519-cert") == 0) {
+    len = proxy_ssh_certs_read_nonce(p, pubkey_data, pubkey_datalen, pkey_type,
+      NULL);
+    if (len == 0) {
+      pr_trace_msg(trace_channel, 19,
+        "error reading nonce from %s certificate", pkey_type);
+      (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
+        "error reading %s key: invalid/unsupported key format", pkey_type);
+      errno = EINVAL;
+      return -1;
+    }
+
+    pubkey_datalen -= len;
+    pubkey_data += len;
   }
 
   len = proxy_ssh_msg_read_int(p, &pubkey_data, &pubkey_datalen,
@@ -7867,11 +8738,32 @@ static int mldsa87_p384_verify_signed_data(pool *p,
     return -1;
   }
 
-  if (strcmp(pkey_type, "ssh-mldsa87-p384") != 0) {
+  if (strcmp(pkey_type, "ssh-mldsa87-p384") != 0 &&
+      strcmp(pkey_type, "ssh-mldsa87-p384-cert") != 0) {
     pr_trace_msg(trace_channel, 17, "public key type '%s' does not match "
-      "expected key type 'ssh-mldsa87-p384'", pkey_type);
+      "expected key types 'ssh-mldsa87-p384', 'ssh-mldsa87-p384-cert'",
+      pkey_type);
     errno = EINVAL;
     return -1;
+  }
+
+  /* If we have an SSH MLDSA87-P384 certificate, we need to read/skip the
+   * nonce here.
+   */
+  if (strcmp(pkey_type, "ssh-mldsa87-p384-cert") == 0) {
+    len = proxy_ssh_certs_read_nonce(p, pubkey_data, pubkey_datalen, pkey_type,
+      NULL);
+    if (len == 0) {
+      pr_trace_msg(trace_channel, 19,
+        "error reading nonce from %s certificate", pkey_type);
+      (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
+        "error reading %s key: invalid/unsupported key format", pkey_type);
+      errno = EINVAL;
+      return -1;
+    }
+
+    pubkey_datalen -= len;
+    pubkey_data += len;
   }
 
   len = proxy_ssh_msg_read_int(p, &pubkey_data, &pubkey_datalen,
@@ -8429,7 +9321,8 @@ int proxy_ssh_keys_verify_signed_data(pool *p, const char *pubkey_algo,
     defined(HAVE_X25519_OPENSSL) && \
     defined(HAVE_SHA512_OPENSSL)
   } else if (strcmp(sig_type, "ssh-mldsa44-ed25519") == 0) {
-    if (strcmp(pubkey_algo, sig_type) != 0) {
+    if (strcmp(pubkey_algo, sig_type) != 0 &&
+        strcmp(pubkey_algo, "ssh-mldsa44-ed25519-cert") != 0) {
       (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
         "unable to verify signed data: signature type '%s' does not match "
         "publickey algorithm '%s'", sig_type, pubkey_algo);
@@ -8445,7 +9338,8 @@ int proxy_ssh_keys_verify_signed_data(pool *p, const char *pubkey_algo,
     defined(PR_USE_OPENSSL_ECC) && \
     defined(HAVE_SHA512_OPENSSL)
   } else if (strcmp(sig_type, "ssh-mldsa87-p384") == 0) {
-    if (strcmp(pubkey_algo, sig_type) != 0) {
+    if (strcmp(pubkey_algo, sig_type) != 0 &&
+        strcmp(pubkey_algo, "ssh-mldsa87-p384-cert") != 0) {
       (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
         "unable to verify signed data: signature type '%s' does not match "
         "publickey algorithm '%s'", sig_type, pubkey_algo);

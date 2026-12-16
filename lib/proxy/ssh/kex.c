@@ -564,6 +564,10 @@ static int verify_h(pool *p, struct proxy_ssh_kex *kex,
     case PROXY_SSH_KEY_MLDSA44_ED25519:
       pubkey_algo = "ssh-mldsa44-ed25519";
       break;
+
+    case PROXY_SSH_KEY_MLDSA44_ED25519_CERT:
+      pubkey_algo = "ssh-mldsa44-ed25519-cert";
+      break;
 #endif /* HAVE_MLDSA44_OPENSSL, HAVE_X25519_OPENSSL, HAVE_SHA512_OPENSSL */
 
 #if defined(HAVE_MLDSA87_OPENSSL) && \
@@ -571,6 +575,10 @@ static int verify_h(pool *p, struct proxy_ssh_kex *kex,
     defined(HAVE_SHA512_OPENSSL)
     case PROXY_SSH_KEY_MLDSA87_P384:
       pubkey_algo = "ssh-mldsa87-p384";
+      break;
+
+    case PROXY_SSH_KEY_MLDSA87_P384_CERT:
+      pubkey_algo = "ssh-mldsa87-p384-cert";
       break;
 #endif /* HAVE_MLDSA87_OPENSSL, PR_USE_OPENSSL_ECC, HAVE_SHA512_OPENSSL */
 
@@ -2463,6 +2471,11 @@ static int setup_hostkey_algo(struct proxy_ssh_kex *kex, const char *algo) {
     kex->use_hostkey_type = PROXY_SSH_KEY_MLDSA44_ED25519;
     return 0;
   }
+
+  if (strcmp(algo, "ssh-mldsa44-ed25519-cert") == 0) {
+    kex->use_hostkey_type = PROXY_SSH_KEY_MLDSA44_ED25519_CERT;
+    return 0;
+  }
 #endif /* HAVE_MLDSA44_OPENSSL, HAVE_X25519_OPENSSL, HAVE_SHA512_OPENSSL */
 
 #if defined(HAVE_MLDSA87_OPENSSL) && \
@@ -2470,6 +2483,11 @@ static int setup_hostkey_algo(struct proxy_ssh_kex *kex, const char *algo) {
     defined(HAVE_SHA512_OPENSSL)
   if (strcmp(algo, "ssh-mldsa87-p384") == 0) {
     kex->use_hostkey_type = PROXY_SSH_KEY_MLDSA87_P384;
+    return 0;
+  }
+
+  if (strcmp(algo, "ssh-mldsa87-p384-cert") == 0) {
+    kex->use_hostkey_type = PROXY_SSH_KEY_MLDSA87_P384_CERT;
     return 0;
   }
 #endif /* HAVE_MLDSA87_OPENSSL, PR_USE_OPENSSL_ECC, HAVE_SHA512_OPENSSL */

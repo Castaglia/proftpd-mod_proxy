@@ -41,9 +41,23 @@ my $TESTS = {
     test_class => [qw(forking mod_proxy mod_sftp reverse)],
   },
 
-  proxy_reverse_backend_ssh_hostbased_auth_ecdsa256_ca_ed25519_certificate => {
+  proxy_reverse_backend_ssh_hostbased_auth_rsa_ca_ed25519_certificate => {
     order => ++$order,
     test_class => [qw(forking mod_proxy mod_sftp reverse)],
+  },
+
+  # NOTE: This is run manually, since creating MLDSA44-ED25519 certificates
+  # requires a newer ssh-keygen version than is generally available.
+  proxy_reverse_backend_ssh_hostbased_auth_rsa_ca_mldsa44_ed25519_certificate => {
+    order => ++$order,
+    test_class => [qw(forking manual mod_proxy mod_sftp reverse)],
+  },
+
+  # NOTE: This is run manually, since creating MLDSA44-ED25519 certificates
+  # requires a newer ssh-keygen version than is generally available.
+  proxy_reverse_backend_ssh_hostbased_auth_rsa_ca_mldsa87_p384_certificate => {
+    order => ++$order,
+    test_class => [qw(forking manual mod_proxy mod_sftp reverse)],
   },
 
   # ECDSA256 Host CA key tests
@@ -805,6 +819,28 @@ sub proxy_reverse_backend_ssh_hostbased_auth_rsa_ca_ed25519_certificate {
 
   my $eddsa_priv_key = File::Spec->rel2abs("$ENV{PROFTPD_TEST_DIR}/t/etc/modules/mod_sftp/test_openssh_ed25519_key");
   my $eddsa_cert = File::Spec->rel2abs("$ENV{PROFTPD_TEST_DIR}/t/etc/modules/mod_sftp/certs/host_rsa_ca_ed25519_cert.pub");
+  my $rsa_ca_keys = File::Spec->rel2abs("$ENV{PROFTPD_TEST_DIR}/t/etc/modules/mod_sftp/certs/authorized_host_rsa_ca_keys");
+
+  proxy_reverse_backend_ssh_hostbased_auth($self, $rsa_ca_keys, $eddsa_cert,
+    $eddsa_priv_key);
+}
+
+sub proxy_reverse_backend_ssh_hostbased_auth_rsa_ca_mldsa44_ed25519_certificate {
+  my $self = shift;
+
+  my $eddsa_priv_key = File::Spec->rel2abs("$ENV{PROFTPD_TEST_DIR}/t/etc/modules/mod_sftp/test_openssh_mldsa44_ed25519_key");
+  my $eddsa_cert = File::Spec->rel2abs("$ENV{PROFTPD_TEST_DIR}/t/etc/modules/mod_sftp/certs/host_rsa_ca_mldsa44_ed25519_cert.pub");
+  my $rsa_ca_keys = File::Spec->rel2abs("$ENV{PROFTPD_TEST_DIR}/t/etc/modules/mod_sftp/certs/authorized_host_rsa_ca_keys");
+
+  proxy_reverse_backend_ssh_hostbased_auth($self, $rsa_ca_keys, $eddsa_cert,
+    $eddsa_priv_key);
+}
+
+sub proxy_reverse_backend_ssh_hostbased_auth_rsa_ca_mldsa87_p384_certificate {
+  my $self = shift;
+
+  my $eddsa_priv_key = File::Spec->rel2abs("$ENV{PROFTPD_TEST_DIR}/t/etc/modules/mod_sftp/test_openssh_mldsa87_p384_key");
+  my $eddsa_cert = File::Spec->rel2abs("$ENV{PROFTPD_TEST_DIR}/t/etc/modules/mod_sftp/certs/host_rsa_ca_mldsa87_p384_cert.pub");
   my $rsa_ca_keys = File::Spec->rel2abs("$ENV{PROFTPD_TEST_DIR}/t/etc/modules/mod_sftp/certs/authorized_host_rsa_ca_keys");
 
   proxy_reverse_backend_ssh_hostbased_auth($self, $rsa_ca_keys, $eddsa_cert,
