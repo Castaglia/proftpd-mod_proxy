@@ -250,12 +250,12 @@ static const unsigned char *write_userauth_signed_data(pool *p,
   const unsigned char *session_id;
   uint32_t bufsz, buflen, session_idlen, len = 0;
 
-  /* XXX Is this buffer large enough?  Too large? */
-  bufsz = buflen = 2048;
+  session_idlen = proxy_ssh_session_get_id(&session_id);
+
+  bufsz = buflen = 4 + session_idlen + datalen + 1024;
   ptr = buf = palloc(p, bufsz);
 
   /* Write the session ID. */
-  session_idlen = proxy_ssh_session_get_id(&session_id);
   len += proxy_ssh_msg_write_data(&buf, &buflen, session_id, session_idlen,
     TRUE);
 
@@ -277,12 +277,14 @@ static int write_userauth_hostbased(struct proxy_ssh_packet *pkt,
   struct proxy_ssh_cert *hostkey_cert = NULL;
 
   /* XXX Is this buffer large enough? Too large? */
-  bufsz = buflen = 8192;
+  bufsz = buflen = 16384;
   ptr = buf = palloc(pkt->pool, bufsz);
 
   /* Retrieve our host cert/key.  We probe for our available host certs/keys
    * in preference order:
    *
+   *  MLDSA44-Ed25519
+   *  MLDSA87-P384
    *  Ed25519
    *  ECDSA521
    *  ECDSA384
@@ -303,7 +305,15 @@ static int write_userauth_hostbased(struct proxy_ssh_packet *pkt,
   len += proxy_ssh_msg_write_string(&buf, &buflen, pstrdup(pkt->pool,
     "hostbased"));
 
-  if (proxy_ssh_keys_have_hostkey(PROXY_SSH_KEY_ED448) == 0) {
+  if (proxy_ssh_keys_have_hostkey(PROXY_SSH_KEY_MLDSA44_ED25519) == 0) {
+    use_hostkey_type = PROXY_SSH_KEY_MLDSA44_ED25519;
+    hostkey_algo = "ssh-mldsa44-ed25519";
+
+  } else if (proxy_ssh_keys_have_hostkey(PROXY_SSH_KEY_MLDSA87_P384) == 0) {
+    use_hostkey_type = PROXY_SSH_KEY_MLDSA87_P384;
+    hostkey_algo = "ssh-mldsa87-p384";
+
+  } else if (proxy_ssh_keys_have_hostkey(PROXY_SSH_KEY_ED448) == 0) {
     use_hostkey_type = PROXY_SSH_KEY_ED448;
     hostkey_algo = "ssh-ed448";
 
@@ -1273,7 +1283,7 @@ int proxy_ssh_auth_handle(struct proxy_ssh_packet *pkt,
   char msg_type, *user = NULL, *service = NULL, *method = NULL;
   unsigned char *buf = NULL;
   uint32_t buflen = 0;
-  int success = FALSE;
+  int success = FALSE, xerrno = 0;
 
   msg_type = proxy_ssh_packet_peek_msg_type(pkt);
 
@@ -1308,18 +1318,23 @@ int proxy_ssh_auth_handle(struct proxy_ssh_packet *pkt,
 
     if (strcmp(method, "none") == 0) {
       success = handle_userauth_none(pkt, proxy_sess);
+      xerrno = errno;
 
     } else if (strcmp(method, "hostbased") == 0) {
       success = handle_userauth_hostbased(pkt, proxy_sess);
+      xerrno = errno;
 
     } else if (strcmp(method, "keyboard-interactive") == 0) {
       success = handle_userauth_kbdint(pkt, proxy_sess);
+      xerrno = errno;
 
     } else if (strcmp(method, "password") == 0) {
       success = handle_userauth_password(pkt, proxy_sess);
+      xerrno = errno;
 
     } else if (strcmp(method, "publickey") == 0) {
       success = handle_userauth_publickey(pkt, proxy_sess);
+      xerrno = errno;
 
     } else {
       (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
@@ -1335,6 +1350,7 @@ int proxy_ssh_auth_handle(struct proxy_ssh_packet *pkt,
     pr_trace_msg(trace_channel, 17,
       "handling USER_AUTH_INFO_RESPONSE");
     success = handle_userauth_kbdint(pkt, proxy_sess);
+    xerrno = errno;
   }
 
   if (success == TRUE) {
@@ -1364,6 +1380,11 @@ int proxy_ssh_auth_handle(struct proxy_ssh_packet *pkt,
    */
   if (session.auth_mech == NULL) {
     dispatch_pass_cmd(proxy_pool, success);
+  }
+
+  if (success != TRUE) {
+    /* Propagate errno properly in the case of failures. */
+    errno = xerrno;
   }
 
   return success;

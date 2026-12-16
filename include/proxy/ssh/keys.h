@@ -51,7 +51,9 @@ enum proxy_ssh_key_type_e {
   PROXY_SSH_KEY_ECDSA_384_CERT,
   PROXY_SSH_KEY_ECDSA_521_CERT,
   PROXY_SSH_KEY_ED25519_CERT,
-  PROXY_SSH_KEY_ED448_CERT
+  PROXY_SSH_KEY_ED448_CERT,
+  PROXY_SSH_KEY_MLDSA44_ED25519_CERT,
+  PROXY_SSH_KEY_MLDSA87_P384_CERT
 };
 
 /* Returns a string of colon-separated lowercase hex characters, representing
