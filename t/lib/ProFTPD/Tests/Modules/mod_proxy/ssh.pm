@@ -23,9 +23,16 @@ $| = 1;
 my $order = 0;
 
 my $TESTS = {
-  proxy_reverse_backend_ssh_connect_bad_version_format => {
+  proxy_reverse_backend_ssh_connect_ignored_banner_text => {
     order => ++$order,
     test_class => [qw(forking mod_sftp reverse)],
+  },
+
+  # NOTE: This requires that the backend SSH server provide a connect-time
+  # banner, and mod_sftp does not do this yet.
+  proxy_reverse_backend_ssh_connect_with_banner => {
+    order => ++$order,
+    test_class => [qw(forking manual mod_sftp reverse)],
   },
 
   proxy_reverse_backend_ssh_connect_timeoutlogin => {
@@ -1243,7 +1250,7 @@ EOC
   test_cleanup($setup, $ex);
 }
 
-sub proxy_reverse_backend_ssh_connect_bad_version_format {
+sub proxy_reverse_backend_ssh_connect_ignored_banner_text {
   my $self = shift;
   my $tmpdir = $self->{tmpdir};
   my $setup = test_setup($tmpdir, 'proxy');
@@ -1263,12 +1270,25 @@ sub proxy_reverse_backend_ssh_connect_bad_version_format {
 
   my $rsa_host_key = File::Spec->rel2abs("$ENV{PROFTPD_TEST_DIR}/t/etc/modules/mod_sftp/ssh_host_rsa_key");
 
+  # Purposefully create a DisplayConnect file that will look almost, but not
+  # quite, like a real SSH banner.
+  my $display_connect = File::Spec->rel2abs("$tmpdir/connect.txt");
+  if (open(my $fh, "> $display_connect")) {
+    print $fh "SSH-1.2 FooledYouServer!\r\n";
+    unless (close($fh)) {
+      die("Can't write $display_connect: $!");
+    }
+
+  } else {
+    die("Can't open $display_connect: $!");
+  }
+
   my $config = {
     PidFile => $setup->{pid_file},
     ScoreboardFile => $setup->{scoreboard_file},
     SystemLog => $setup->{log_file},
     TraceLog => $setup->{log_file},
-    Trace => 'proxy:20 proxy.reverse:20 proxy.ssh:20 proxy.ssh.auth:20 proxy.ssh.disconnect:20 proxy.ssh.packet:20 proxy.ssh.kex:20 ssh2:20 sftp:20',
+    Trace => 'display:20 response:20 proxy:20 proxy.reverse:20 proxy.ssh:30 proxy.ssh.auth:20 proxy.ssh.disconnect:20 proxy.ssh.packet:20 proxy.ssh.kex:20 ssh2:20 sftp:20',
 
     AuthUserFile => $setup->{auth_user_file},
     AuthGroupFile => $setup->{auth_group_file},
@@ -1310,7 +1330,8 @@ sub proxy_reverse_backend_ssh_connect_bad_version_format {
 
   # We deliberately do NOT configure mod_sftp in this destination/target
   # backend vhost, in order to force a non-SSH banner for the proxied
-  # connection.
+  # connection.  And to make sure, we use DisplayConnect for the banner text.
+  DisplayConnect $display_connect
 </VirtualHost>
 EOC
     unless (close($fh)) {
@@ -1381,7 +1402,7 @@ EOC
           print STDERR "# $line\n";
         }
 
-        if ($line =~ /Bad protocol version/) {
+        if ($line =~ /ignoring banner text '.*?FooledYouServer.*?'/) {
           $ok = 1;
           last;
         }
@@ -1389,7 +1410,7 @@ EOC
 
       close($fh);
 
-      $self->assert($ok, test_msg("Did not see expected ProxyLog message about bad protocol version"));
+      $self->assert($ok, test_msg("Did not see expected TraceLog message about ignored banner text"));
 
     } else {
       die("Can't read $setup->{log_file}: $!");
@@ -1398,6 +1419,168 @@ EOC
   if ($@) {
     $ex = $@;
   }
+
+  test_cleanup($setup, $ex);
+}
+
+sub proxy_reverse_backend_ssh_connect_with_banner {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'proxy');
+
+  my $vhost_port = ProFTPD::TestSuite::Utils::get_high_numbered_port();
+  $vhost_port += 12;
+
+  my $cipher_algo = 'aes256-ctr';
+  my $digest_algo = 'hmac-sha1';
+  my $kex_algo = 'diffie-hellman-group14-sha1';
+
+  my $proxy_config = get_reverse_proxy_config($tmpdir, $setup->{log_file},
+    $vhost_port);
+  $proxy_config->{ProxySFTPCiphers} = $cipher_algo;
+  $proxy_config->{ProxySFTPDigests} = $digest_algo;
+  $proxy_config->{ProxySFTPKeyExchanges} = $kex_algo;
+
+  my $rsa_host_key = File::Spec->rel2abs("$ENV{PROFTPD_TEST_DIR}/t/etc/modules/mod_sftp/ssh_host_rsa_key");
+
+  my $display_connect = File::Spec->rel2abs("$tmpdir/connect.txt");
+  if (open(my $fh, "> $display_connect")) {
+    print $fh <<EOB;
+Hello, client!  Welcome to this SFTP server; the code paths are treacherous today.
+
+We hope that you are able to achieve your needs with this connection.  However, should your actions demonstrate ignorant or malicious intent, know that future connections from you may not be welcome.
+
+EOB
+    unless (close($fh)) {
+      die("Can't write $display_connect: $!");
+    }
+
+  } else {
+    die("Can't open $display_connect: $!");
+  }
+
+  my $config = {
+    PidFile => $setup->{pid_file},
+    ScoreboardFile => $setup->{scoreboard_file},
+    SystemLog => $setup->{log_file},
+    TraceLog => $setup->{log_file},
+    Trace => 'proxy:20 proxy.reverse:20 proxy.ssh:20 proxy.ssh.auth:20 proxy.ssh.disconnect:20 proxy.ssh.packet:20 proxy.ssh.kex:20 ssh2:20 sftp:20',
+
+    AuthUserFile => $setup->{auth_user_file},
+    AuthGroupFile => $setup->{auth_group_file},
+    AuthOrder => 'mod_auth_file.c',
+
+    SocketBindTight => 'on',
+
+    IfModules => {
+      'mod_proxy.c' => $proxy_config,
+
+      'mod_sftp.c' => [
+        'SFTPEngine on',
+        "SFTPLog $setup->{log_file}",
+        "SFTPHostKey $rsa_host_key",
+      ],
+
+      'mod_delay.c' => {
+        DelayEngine => 'off',
+      },
+    },
+  };
+
+  my ($port, $config_user, $config_group) = config_write($setup->{config_file},
+    $config);
+
+  if (open(my $fh, ">> $setup->{config_file}")) {
+    print $fh <<EOC;
+<VirtualHost 127.0.0.1>
+  Port $vhost_port
+  ServerName "Real Server"
+
+  AuthUserFile $setup->{auth_user_file}
+  AuthGroupFile $setup->{auth_group_file}
+  AuthOrder mod_auth_file.c
+
+  AllowOverride off
+  WtmpLog off
+  TransferLog none
+
+  <IfModule mod_sftp.c>
+    SFTPEngine on
+    SFTPLog $setup->{log_file}
+    SFTPHostKey $rsa_host_key
+
+    SFTPDisplayConnect $display_connect
+  </IfModule>
+</VirtualHost>
+EOC
+    unless (close($fh)) {
+      die("Can't write $setup->{config_file}: $!");
+    }
+
+  } else {
+    die("Can't open $setup->{config_file}: $!");
+  }
+
+  # Open pipes, for use between the parent and child processes.  Specifically,
+  # the child will indicate when it's done with its test by writing a message
+  # to the parent.
+  my ($rfh, $wfh);
+  unless (pipe($rfh, $wfh)) {
+    die("Can't open pipe: $!");
+  }
+
+  require Net::SSH2;
+  my $ex;
+
+  # Ignore SIGPIPE
+  local $SIG{PIPE} = sub { };
+
+  # Fork child
+  $self->handle_sigchld();
+  defined(my $pid = fork()) or die("Can't fork: $!");
+  if ($pid) {
+    eval {
+      # Give the server a chance to start up
+      sleep(1);
+
+      my $ssh2 = Net::SSH2->new();
+
+      unless ($ssh2->connect('127.0.0.1', $port)) {
+        my ($err_code, $err_name, $err_str) = $ssh2->error();
+        die("Can't connect to SSH2 server: [$err_name] ($err_code) $err_str");
+      }
+
+      unless ($ssh2->auth_password($setup->{user}, $setup->{passwd})) {
+        my ($err_code, $err_name, $err_str) = $ssh2->error();
+        die("Can't login to SSH2 server: [$err_name] ($err_code) $err_str");
+      }
+
+      if ($ENV{TEST_VERBOSE}) {
+        print STDERR "Disconnecting SSH...\n";
+      }
+
+      $ssh2->disconnect();
+    };
+    if ($@) {
+      $ex = $@;
+    }
+
+    $wfh->print("done\n");
+    $wfh->flush();
+
+  } else {
+    eval { server_wait($setup->{config_file}, $rfh, 15) };
+    if ($@) {
+      warn($@);
+      exit 1;
+    }
+
+    exit 0;
+  }
+
+  # Stop server
+  server_stop($setup->{pid_file});
+  $self->assert_child_ok($pid);
 
   test_cleanup($setup, $ex);
 }

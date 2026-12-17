@@ -67,17 +67,29 @@ static const char *trace_channel = "proxy.ssh";
  */
 #define MAX_POLL_PACKETS		5000
 
+/* How much banner text are we willing to tolerate from an SSH server?
+ * RFC 4253 Section 4.2 does not impose a limit on such text.
+ */
+#define MAX_BANNER_SIZE			8192
+
+/* RFC 4253 Section 4.2 does impose a limit on the server ID text,
+ * fortunately: 255 bytes.
+ */
+#define MAX_SERVER_ID_LEN		256
+
 static unsigned long ssh_opts = 0UL;
 
 static void ssh_ssh2_read_poll_ev(const void *event_data, void *user_data);
 
 static int ssh_get_server_version(pool *p,
     const struct proxy_session *proxy_sess) {
-  int res;
+  register unsigned int i = 0;
 
   /* 255 is the RFC-defined maximum banner/ID string size */
-  char buf[256], *banner = NULL;
+  char *banner = NULL, buf[PR_TUNABLE_BUFFER_SIZE], peer_version[256];
+  size_t banner_len = 0;
   size_t buflen = 0;
+  int res, bad_proto = FALSE;
 
   /* Read server version.  This looks ugly, reading one byte at a time.
    * It is necessary, though.  The banner sent by the server is not of any
@@ -87,16 +99,18 @@ static int ssh_get_server_version(pool *p,
    * and cause problems later.
    */
 
+  memset(peer_version, '\0', sizeof(peer_version));
+
   while (TRUE) {
-    register unsigned int i;
-    int bad_proto = FALSE;
+    register unsigned int j;
+    int want_lf = FALSE;
 
     pr_signals_handle();
 
     memset(buf, '\0', sizeof(buf));
 
-    for (i = 0; i < sizeof(buf) - 1; i++) {
-      res = proxy_ssh_packet_conn_read(proxy_sess->backend_ctrl_conn, &buf[i],
+    for (j = 0; j < sizeof(buf) - 1; j++) {
+      res = proxy_ssh_packet_conn_read(proxy_sess->backend_ctrl_conn, &buf[j],
         1, 0);
       while (res <= 0) {
         int xerrno = errno;
@@ -105,7 +119,7 @@ static int ssh_get_server_version(pool *p,
           pr_signals_handle();
 
           res = proxy_ssh_packet_conn_read(proxy_sess->backend_ctrl_conn,
-            &buf[i], 1, 0);
+            &buf[j], 1, 0);
           continue;
         }
 
@@ -120,20 +134,59 @@ static int ssh_get_server_version(pool *p,
       }
 
       /* We continue reading until the server has sent the terminating
-       * CRLF sequence.
+       * CRLF sequence, or until we have reached our limit waiting for the
+       * expected peer version.
        */
-      if (buf[i] == '\r') {
-        buf[i] = '\0';
+      banner_len++;
+
+      if (banner_len >= MAX_BANNER_SIZE) {
+        (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
+          "no SSH identification text received within %lu bytes, "
+          "disconnecting", (unsigned long) banner_len);
+        bad_proto = TRUE;
+        break;
+      }
+
+      if (buf[j] == '\0') {
+        /* Illegal character. */
+        bad_proto = TRUE;
+        break;
+      }
+
+      if (want_lf == TRUE) {
+        if (buf[j] != '\n') {
+          /* Unexpected character. */
+          pr_trace_msg(trace_channel, 19,
+            "received unexpected non-LF character following CR in banner "
+            "text, disconnecting");
+          bad_proto = TRUE;
+          break;
+        }
+
+        buf[j] = '\0';
+        break;
+      }
+
+      if (buf[j] == '\r') {
+        buf[j] = '\0';
+
+        /* We now expect that the next character will be LF. */
+        want_lf = TRUE;
         continue;
       }
 
-      if (buf[i] == '\n') {
-        buf[i] = '\0';
+      if (buf[j] == '\n') {
+        /* If want_lf is FALSE here, it means we received a bare LF in the
+         * banner text.  Ignore it for now.
+         */
+        buf[j] = '\0';
         break;
       }
+
+      peer_version[i++] = buf[j];
     }
 
-    if (i == sizeof(buf)-1) {
+    if (j == sizeof(buf)-1) {
       bad_proto = TRUE;
 
     } else {
@@ -153,6 +206,15 @@ static int ssh_get_server_version(pool *p,
      * (or "SSH-1.99-").  Works for me.
      */
     if (bad_proto == FALSE) {
+      if (strncmp(buf, "SSH-", 4) != 0) {
+        pr_trace_msg(trace_channel, 22, "ignoring banner text '%s'", buf);
+
+        memset(peer_version, '\0', sizeof(peer_version));
+        i = 0;
+
+        continue;
+      }
+
       if (strncmp(buf, "SSH-2.0-", 8) != 0) {
         bad_proto = TRUE;
 
@@ -165,7 +227,6 @@ static int ssh_get_server_version(pool *p,
               bad_proto = TRUE;
 
             } else {
-              banner = buf + 9;
               bad_proto = FALSE;
             }
           }
@@ -178,44 +239,62 @@ static int ssh_get_server_version(pool *p,
            */
           bad_proto = TRUE;
 
+        } else if (buflen >= MAX_SERVER_ID_LEN) {
+          bad_proto = TRUE;
+
         } else {
-          banner = buf + 8;
+          /* We have our peer identification text. */
+          bad_proto = FALSE;
+          break;
         }
       }
     }
 
-    if (banner != NULL) {
-      char *k, *v;
-
-      k = pstrdup(session.pool, "PROXY_SSH_SERVER_BANNER");
-      v = pstrdup(session.pool, banner);
-      pr_env_unset(session.pool, k);
-      pr_env_set(session.pool, k, v);
-      (void) pr_table_add(session.notes, k, v, 0);
+    if (bad_proto == TRUE) {
+      break;
     }
-
-    if (bad_proto) {
-      const char *errstr = "Protocol mismatch.\n";
-
-      (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
-        "Bad protocol version '%.100s' from %s", buf,
-        pr_netaddr_get_ipstr(proxy_sess->backend_ctrl_conn->remote_addr));
-
-      if (write(proxy_sess->backend_ctrl_conn->wfd, errstr,
-          strlen(errstr)) < 0) {
-        pr_trace_msg(trace_channel, 9,
-          "error sending 'Protocol mismatch' message to server: %s",
-          strerror(errno));
-      }
-
-      errno = EINVAL;
-      return -1;
-    }
-
-    break;
   }
 
-  ssh_server_version = pstrdup(p, buf);
+  if (bad_proto == TRUE) {
+    const char *err_text = "Protocol mismatch.\n";
+
+    (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
+      "Bad protocol version '%.100s' from %s", buf,
+      pr_netaddr_get_ipstr(proxy_sess->backend_ctrl_conn->remote_addr));
+
+    if (write(proxy_sess->backend_ctrl_conn->wfd, err_text,
+        strlen(err_text)) < 0) {
+      pr_trace_msg(trace_channel, 9,
+        "error sending 'Protocol mismatch' message to server: %s",
+        strerror(errno));
+    }
+
+    errno = EINVAL;
+    return -1;
+  }
+
+  /* Here, banner refers to everything past the SSH version prefix of the
+   * peer version text.
+   */
+  banner = peer_version + 8;
+
+  if (proxy_opts & PROXY_OPT_SSH_OLD_PROTO_COMPAT) {
+    if (strncmp(peer_version, "SSH-1.99-", 9) == 0) {
+      banner = peer_version + 9;
+    }
+  }
+
+  if (banner != NULL) {
+    char *k, *v;
+
+    k = pstrdup(session.pool, "PROXY_SSH_SERVER_BANNER");
+    v = pstrdup(session.pool, banner);
+    pr_env_unset(session.pool, k);
+    pr_env_set(session.pool, k, v);
+    (void) pr_table_add(session.notes, k, v, 0);
+  }
+
+  ssh_server_version = pstrdup(p, peer_version);
   (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
     "received server version '%s'", ssh_server_version);
 
