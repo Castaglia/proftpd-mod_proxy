@@ -29,7 +29,12 @@
 #include <openssl/evp.h>
 
 #define PROXY_SSH_CERT_MAX_SIGN_DATA_SIZE	(1024 * 1024)
-#define PROXY_SSH_CERT_MAX_PRINCIPALS		256
+
+#define PROXY_SSH_CERT_MAX_PRINCIPAL_COUNT	256
+#define PROXY_SSH_CERT_MAX_PRINCIPAL_LEN	512
+
+#define PROXY_SSH_CERT_MAX_CRITICAL_OPTION_LEN	64
+#define PROXY_SSH_CERT_MAX_EXTENSION_LEN	64
 
 struct cert_publickey {
   const char *algo;
@@ -326,7 +331,7 @@ static const char *get_cert_role_text(unsigned int cert_role) {
   return text;
 }
 
-static array_header *parse_principals(pool *p,
+static array_header *parse_principals(pool *p, const char *cert_algo,
     unsigned char *principal_data, uint32_t principal_datalen) {
   array_header *principals;
   pool *tmp_pool;
@@ -345,6 +350,14 @@ static array_header *parse_principals(pool *p,
       return NULL;
     }
 
+    if (len > PROXY_SSH_CERT_MAX_PRINCIPAL_LEN) {
+      pr_trace_msg(trace_channel, 9,
+        "parsed %s certificate principal length (%lu) exceeds maximum (%lu)",
+        cert_algo, (unsigned long) len,
+        (unsigned long) PROXY_SSH_CERT_MAX_PRINCIPAL_LEN);
+      return NULL;
+    }
+
     *((char **) push_array(principals)) = pstrdup(p, name);
   }
 
@@ -356,7 +369,7 @@ static array_header *parse_principals(pool *p,
   return principals;
 }
 
-static pr_table_t *parse_critical_options(pool *p,
+static pr_table_t *parse_critical_options(pool *p, const char *cert_algo,
     unsigned char *critical_data, uint32_t critical_datalen) {
   pr_table_t *critical_options;
   int count;
@@ -375,8 +388,24 @@ static pr_table_t *parse_critical_options(pool *p,
       return NULL;
     }
 
+    if (len > PROXY_SSH_CERT_MAX_CRITICAL_OPTION_LEN) {
+      pr_trace_msg(trace_channel, 9,
+        "parsed %s certificate critical option key length (%lu) exceeds "
+        "maximum (%lu)", cert_algo, (unsigned long) len,
+        (unsigned long) PROXY_SSH_CERT_MAX_CRITICAL_OPTION_LEN);
+      return NULL;
+    }
+
     len = proxy_ssh_msg_read_string(p, &critical_data, &critical_datalen, &val);
     if (len == 0) {
+      return NULL;
+    }
+
+    if (len > PROXY_SSH_CERT_MAX_CRITICAL_OPTION_LEN) {
+      pr_trace_msg(trace_channel, 9,
+        "parsed %s certificate critical option value length (%lu) exceeds "
+        "maximum (%lu)", cert_algo, (unsigned long) len,
+        (unsigned long) PROXY_SSH_CERT_MAX_CRITICAL_OPTION_LEN);
       return NULL;
     }
 
@@ -396,7 +425,7 @@ static pr_table_t *parse_critical_options(pool *p,
   return critical_options;
 }
 
-static pr_table_t *parse_extensions(pool *p,
+static pr_table_t *parse_extensions(pool *p, const char *cert_algo,
     unsigned char *extension_data, uint32_t extension_datalen) {
   pr_table_t *extensions;
   int count;
@@ -416,9 +445,25 @@ static pr_table_t *parse_extensions(pool *p,
       return NULL;
     }
 
+    if (len > PROXY_SSH_CERT_MAX_EXTENSION_LEN) {
+      pr_trace_msg(trace_channel, 9,
+        "parsed %s certificate extension key length (%lu) exceeds "
+        "maximum (%lu)", cert_algo, (unsigned long) len,
+        (unsigned long) PROXY_SSH_CERT_MAX_EXTENSION_LEN);
+      return NULL;
+    }
+
     len = proxy_ssh_msg_read_string(p, &extension_data, &extension_datalen,
       &val);
     if (len == 0) {
+      return NULL;
+    }
+
+    if (len > PROXY_SSH_CERT_MAX_EXTENSION_LEN) {
+      pr_trace_msg(trace_channel, 9,
+        "parsed %s certificate extension value length (%lu) exceeds "
+        "maximum (%lu)", cert_algo, (unsigned long) len,
+        (unsigned long) PROXY_SSH_CERT_MAX_EXTENSION_LEN);
       return NULL;
     }
 
@@ -695,7 +740,7 @@ int proxy_ssh_certs_parse_cert(pool *p, unsigned char *cert_data,
       return -1;
     }
 
-    res->principals = parse_principals(cert_pool, principal_data,
+    res->principals = parse_principals(cert_pool, cert_algo, principal_data,
       principal_datalen);
     if (res->principals == NULL) {
       int xerrno = errno;
@@ -710,12 +755,12 @@ int proxy_ssh_certs_parse_cert(pool *p, unsigned char *cert_data,
       return -1;
     }
 
-    if (res->principals->nelts >= PROXY_SSH_CERT_MAX_PRINCIPALS) {
+    if (res->principals->nelts >= PROXY_SSH_CERT_MAX_PRINCIPAL_COUNT) {
       int xerrno = EINVAL;
 
       pr_trace_msg(trace_channel, 9,
         "parsed %s certificate principal count (%d) exceeds maximum (%d)",
-        cert_algo, res->principals->nelts, PROXY_SSH_CERT_MAX_PRINCIPALS);
+        cert_algo, res->principals->nelts, PROXY_SSH_CERT_MAX_PRINCIPAL_COUNT);
       (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
         "error reading certificate: invalid/unsupported certificate format");
 
@@ -792,8 +837,8 @@ int proxy_ssh_certs_parse_cert(pool *p, unsigned char *cert_data,
       return -1;
     }
 
-    res->critical_options = parse_critical_options(cert_pool, critical_data,
-      critical_datalen);
+    res->critical_options = parse_critical_options(cert_pool, cert_algo,
+      critical_data, critical_datalen);
     if (res->critical_options == NULL) {
       int xerrno = errno;
 
@@ -843,7 +888,7 @@ int proxy_ssh_certs_parse_cert(pool *p, unsigned char *cert_data,
       return -1;
     }
 
-    res->extensions = parse_extensions(cert_pool, extension_data,
+    res->extensions = parse_extensions(cert_pool, cert_algo, extension_data,
       extension_datalen);
     if (res->extensions == NULL) {
       int xerrno = errno;
