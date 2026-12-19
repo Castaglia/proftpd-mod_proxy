@@ -62,6 +62,10 @@ static int tls_redis_add_sess(pool *p, void *redis, const char *sess_key,
     (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
       "error writing PEM-encoded SSL session data: %s", proxy_tls_get_errors());
   }
+
+  /* Ensure the BIO data are NUL-terminated. */
+  BIO_write(bio, "", 1);
+
   (void) BIO_flush(bio);
 
   datalen = BIO_get_mem_data(bio, &data);
@@ -71,8 +75,6 @@ static int tls_redis_add_sess(pool *p, void *redis, const char *sess_key,
     BIO_free(bio);
     return 0;
   }
-
-  data[datalen] = '\0';
 
   if (redis_opts & PROXY_TLS_OPT_ENABLE_DIAGS) {
     BIO *diags_bio;
@@ -84,11 +86,11 @@ static int tls_redis_add_sess(pool *p, void *redis, const char *sess_key,
         long diags_datalen = 0;
 
         diags_datalen = BIO_get_mem_data(diags_bio, &diags_data);
-        if (diags_data != NULL) {
-          diags_data[diags_datalen] = '\0';
+        if (diags_data != NULL &&
+            diags_datalen > 0) {
           (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
-            "[tls.redis] caching SSL session (%lu bytes):\n%s",
-            (unsigned long) datalen, diags_data);
+            "[tls.redis] caching SSL session (%lu bytes):\n%.*s",
+            (unsigned long) datalen, (int) diags_datalen, diags_data);
         }
       }
     }
