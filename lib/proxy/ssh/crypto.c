@@ -1641,7 +1641,7 @@ const char *proxy_ssh_crypto_get_errors(void) {
   BIO *bio = NULL;
   char *data = NULL;
   long datalen;
-  const char *error_data = NULL, *str = "(unknown)";
+  const char *error_data = NULL, *text = "(unknown)";
   int error_flags = 0;
 
   /* Use ERR_print_errors() and a memory BIO to build up a string with
@@ -1669,24 +1669,23 @@ const char *proxy_ssh_crypto_get_errors(void) {
   }
 
   datalen = BIO_get_mem_data(bio, &data);
-  if (data != NULL) {
+  if (data != NULL &&
+      datalen > 0) {
     pool *error_pool = NULL;
-
-    data[datalen] = '\0';
 
     error_pool = session.pool;
     if (error_pool == NULL) {
       error_pool = proxy_pool;
     }
 
-    str = pstrdup(error_pool, data);
+    text = pstrndup(error_pool, data, datalen-1);
   }
 
   if (bio != NULL) {
     BIO_free(bio);
   }
 
-  return str;
+  return text;
 }
 
 /* Try to find the best multiple/block size which accommodates the two given

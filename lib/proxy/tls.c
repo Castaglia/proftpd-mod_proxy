@@ -142,7 +142,7 @@ const char *proxy_tls_get_errors(void) {
   BIO *bio = NULL;
   char *data = NULL;
   long datalen;
-  const char *error_data = NULL, *str = "(unknown)";
+  const char *error_data = NULL, *text = "(unknown)";
   int error_flags = 0;
 
   /* Use ERR_print_errors() and a memory BIO to build up a string with
@@ -172,24 +172,23 @@ const char *proxy_tls_get_errors(void) {
   }
 
   datalen = BIO_get_mem_data(bio, &data);
-  if (data != NULL) {
+  if (data != NULL &&
+      datalen > 0) {
     pool *error_pool = NULL;
-
-    data[datalen] = '\0';
 
     error_pool = session.pool;
     if (error_pool == NULL) {
       error_pool = proxy_pool;
     }
 
-    str = pstrdup(error_pool, data);
+    text = pstrndup(error_pool, data, datalen-1);
   }
 
   if (bio != NULL) {
     BIO_free(bio);
   }
 
-  return str;
+  return text;
 }
 
 static char *tls_x509_name_oneline(const X509_NAME *x509_name) {
@@ -214,7 +213,8 @@ static char *tls_x509_name_oneline(const X509_NAME *x509_name) {
   if (ok) {
     datalen = BIO_get_mem_data(mem, &data);
 
-    if (data != NULL) {
+    if (data != NULL &&
+        datalen > 0) {
       memset(&buf, '\0', sizeof(buf));
 
       if ((size_t) datalen >= sizeof(buf)) {
@@ -2240,12 +2240,11 @@ static int tls_ocsp_response_cb(SSL *ssl, void *user_data) {
   }
 
   datalen = BIO_get_mem_data(bio, &data);
-  if (data) {
-    data[datalen] = '\0';
+  if (data != NULL &&
+      datalen > 0) {
+    pr_trace_msg(trace_channel, 1, "%s", "stapled OCSP response:");
+    pr_trace_msg(trace_channel, 1, "%.*s", (int) datalen, data);
   }
-
-  pr_trace_msg(trace_channel, 1, "%s", "stapled OCSP response:");
-  pr_trace_msg(trace_channel, 1, "%s", data);
 
   BIO_free(bio);
   return res;
@@ -3461,8 +3460,8 @@ static void tls_print_client_hello(int io_flag, int version, int content_type,
   tls_print_extensions(bio, "extensions", FALSE, &buf, &buflen);
 
   datalen = BIO_get_mem_data(bio, &data);
-  if (data != NULL) {
-    data[datalen] = '\0';
+  if (data != NULL &&
+      datalen > 0) {
     (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION, "[tls.msg] %.*s",
       (int) datalen, data);
   }
@@ -3526,8 +3525,8 @@ static void tls_print_server_hello(int io_flag, int version, int content_type,
   tls_print_extensions(bio, "extensions", TRUE, &buf, &buflen);
 
   datalen = BIO_get_mem_data(bio, &data);
-  if (data != NULL) {
-    data[datalen] = '\0';
+  if (data != NULL &&
+      datalen > 0) {
     (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION, "[tls.msg] %.*s",
       (int) datalen, data);
   }
@@ -3582,8 +3581,8 @@ static void tls_print_ticket(int io_flag, int version, int content_type,
   }
 
   datalen = BIO_get_mem_data(bio, &data);
-  if (data != NULL) {
-    data[datalen] = '\0';
+  if (data != NULL &&
+      datalen > 0) {
     (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION, "[tls.msg] %.*s",
       (int) datalen, data);
   }
@@ -3641,9 +3640,6 @@ static void tls_tlsext_cb(SSL *ssl, int server, int type,
             BIO_printf(bio, "\n  %.*s (%lu)", (int) name_len, tlsext_data,
               (unsigned long) name_len);
             ext_infolen = BIO_get_mem_data(bio, &ext_info);
-            if (ext_info != NULL) {
-              ext_info[ext_infolen] = '\0';
-            }
           }
         }
       }
@@ -3768,9 +3764,6 @@ static void tls_tlsext_cb(SSL *ssl, int server, int type,
           }
 
           ext_infolen = BIO_get_mem_data(bio, &ext_info);
-          if (ext_info != NULL) {
-            ext_info[ext_infolen] = '\0';
-          }
         }
       }
 
@@ -3882,9 +3875,6 @@ static void tls_tlsext_cb(SSL *ssl, int server, int type,
         }
 
         ext_infolen = BIO_get_mem_data(bio, &ext_info);
-        if (ext_info != NULL) {
-          ext_info[ext_infolen] = '\0';
-        }
       }
 
       (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
@@ -3937,9 +3927,6 @@ static void tls_tlsext_cb(SSL *ssl, int server, int type,
         }
 
         ext_infolen = BIO_get_mem_data(bio, &ext_info);
-        if (ext_info != NULL) {
-          ext_info[ext_infolen] = '\0';
-        }
       }
 
       (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
@@ -4367,8 +4354,8 @@ static void tls_msg_cb(int io_flag, int version, int content_type,
               BIO_puts(bio, "\nEncryptedExtensions:\n");
               tls_print_extensions(bio, "extensions", TRUE, &msg, &msglen);
               datalen = BIO_get_mem_data(bio, &data);
-              if (data != NULL) {
-                data[datalen] = '\0';
+              if (data != NULL &&
+                  datalen > 0) {
                 (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
                   "[tls.msg] %.*s", (int) datalen, data);
               }
