@@ -290,6 +290,17 @@ uint32_t proxy_ssh_certs_read_nonce(pool *p, unsigned char *cert_data,
     return 0;
   }
 
+  if (nonce_len > cert_datalen) {
+    pr_trace_msg(trace_channel, 19,
+      "nonce length (%lu bytes) from %s certificate exceeds remaining "
+      "certificate data length (%lu bytes)", (unsigned long) nonce_len,
+      cert_algo, (unsigned long) cert_datalen);
+    (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
+      "error reading %s certificate: invalid/unsupported nonce format",
+      cert_algo);
+    return 0;
+  }
+
   if (nonce != NULL) {
     *nonce = palloc(p, nonce_len);
     buf = *nonce;
