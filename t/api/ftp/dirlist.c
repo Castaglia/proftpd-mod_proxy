@@ -369,6 +369,105 @@ START_TEST (to_text_test) {
 }
 END_TEST
 
+START_TEST (to_text_buffer_overflow_input_test) {
+  int res;
+  struct proxy_session *proxy_sess = NULL;
+  char *buf = NULL, *output_text = NULL;
+  size_t buflen = 0, bufsz = 0, maxlen = 0, output_textlen = 0;
+
+  proxy_sess = (struct proxy_session *) proxy_session_alloc(p);
+  ck_assert_msg(proxy_sess != NULL, "Failed to allocate proxy session: %s",
+    strerror(errno));
+
+  mark_point();
+  res = proxy_ftp_dirlist_to_text(p, buf, buflen, maxlen, &output_text,
+    &output_textlen, proxy_sess);
+  ck_assert_msg(res < 0, "Failed to handle null proxy_sess->dirlist_ctx");
+  ck_assert_msg(errno == EINVAL, "Expected EINVAL (%d), got %s (%d)", EINVAL,
+    strerror(errno), errno);
+
+  mark_point();
+  res = proxy_ftp_dirlist_init(p, proxy_sess);
+  ck_assert_msg(res == 0,
+    "Failed to initialize directory list translation: %s", strerror(errno));
+
+  mark_point();
+
+  /* To provide overlong text, we need to poke into the internals of the
+   * dirlist_ctx here:
+   *
+   *  ctx->input_textsz = (PR_TUNABLE_PATH_MAX * 2) + 256;
+   *
+   * So we do this the messy way.
+   */
+  bufsz = (PR_TUNABLE_PATH_MAX * 4);
+  buf = pcalloc(p, bufsz);
+  memset(buf, 'A', bufsz-1);
+
+  /* For this test, we want to artificially constrain the output buffer length
+   * to handle "too long" text situations.
+   */
+  maxlen = 12;
+
+  res = proxy_ftp_dirlist_to_text(p, buf, bufsz, maxlen, &output_text,
+    &output_textlen, proxy_sess);
+  ck_assert_msg(res < 0, "Failed to handle overlong directory text");
+  ck_assert_msg(errno == EPERM, "Expected EPERM (%d), got %s (%d)", EPERM,
+    strerror(errno), errno);
+
+  (void) proxy_ftp_dirlist_finish(proxy_sess);
+  proxy_session_free(p, proxy_sess);
+}
+END_TEST
+
+START_TEST (to_text_buffer_overflow_output_test) {
+  register unsigned int i;
+  int res;
+  struct proxy_session *proxy_sess = NULL;
+  char *buf, *ptr, *text, *output_text = NULL;
+  size_t buflen, bufsz, maxlen, textlen, output_textlen = 0;
+
+  proxy_sess = (struct proxy_session *) proxy_session_alloc(p);
+  ck_assert_msg(proxy_sess != NULL, "Failed to allocate proxy session: %s",
+    strerror(errno));
+
+  mark_point();
+  res = proxy_ftp_dirlist_init(p, proxy_sess);
+  ck_assert_msg(res == 0,
+    "Failed to initialize directory list translation: %s", strerror(errno));
+
+  mark_point();
+
+  /* To provide overlong text, we need to poke into the internals of the
+   * dirlist_ctx here:
+   *
+   *  ctx->output_textsz = (pr_config_get_server_xfer_bufsz(PR_NETIO_IO_WR) * 64);
+   *
+   * So we do this the messy way.
+   */
+  bufsz = (PR_TUNABLE_DEFAULT_SNDBUFSZ * 128);
+  ptr = buf = pcalloc(p, bufsz);
+
+  /* This is 128 characters, including the CRLF.  Season to taste. */
+  text = "-rw-r--r--  1 root root 12676670 Dec 29 20:17 AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\r\n";
+  textlen = strlen(text);
+
+  for (i = 0; i < (bufsz / textlen); i++) {
+    memcpy(buf, text, textlen);
+    buf += textlen;
+  }
+
+  res = proxy_ftp_dirlist_to_text(p, ptr, bufsz, bufsz-1, &output_text,
+    &output_textlen, proxy_sess);
+  ck_assert_msg(res < 0, "Failed to handle overlong directory text");
+  ck_assert_msg(errno == EPERM, "Expected EPERM (%d), got %s (%d)", EPERM,
+    strerror(errno), errno);
+
+  (void) proxy_ftp_dirlist_finish(proxy_sess);
+  proxy_session_free(p, proxy_sess);
+}
+END_TEST
+
 Suite *tests_get_ftp_dirlist_suite(void) {
   Suite *suite;
   TCase *testcase;
@@ -389,6 +488,8 @@ Suite *tests_get_ftp_dirlist_suite(void) {
 
   tcase_add_test(testcase, to_facts_test);
   tcase_add_test(testcase, to_text_test);
+  tcase_add_test(testcase, to_text_buffer_overflow_input_test);
+  tcase_add_test(testcase, to_text_buffer_overflow_output_test);
 
   suite_add_tcase(suite, testcase);
   return suite;

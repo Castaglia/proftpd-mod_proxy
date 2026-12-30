@@ -789,7 +789,21 @@ struct proxy_dirlist_fileinfo *proxy_ftp_dirlist_fileinfo_from_unix(pool *p,
   }
 
   ptr = (char *) text + 1;
-  buflen = 9;
+
+  /* On some Unix systems, the number of characters in the permissions field
+   * is 9 (e.g. Mac OSX), and on some it is 10 (Linux).  So we must handle
+   * this in a dynamic fashion.
+   */
+  ptr2 = strchr(ptr, ' ');
+  if (ptr2 == NULL) {
+    pr_trace_msg(trace_channel, 3,
+      "malformed Unix text (expected space after permissions): '%.*s'",
+      (int) textlen, text);
+    errno = EINVAL;
+    return NULL;
+  }
+
+  buflen = ptr2 - ptr;
   buf = pstrndup(p, ptr, buflen);
 
   if (strpbrk(buf, "rwx-tTsS") == NULL) {
@@ -817,21 +831,33 @@ struct proxy_dirlist_fileinfo *proxy_ftp_dirlist_fileinfo_from_unix(pool *p,
   ptr += 1;
 
   if (*ptr == ' ') {
-    buflen = 3;
+    register unsigned int i;
+    size_t len = 0;
 
-  } else {
-    ptr2 = strchr(ptr, ' ');
-    if (ptr2 == NULL) {
-      pr_trace_msg(trace_channel, 3,
-        "malformed Unix text (expected space after nlink): '%.*s'",
-        (int) textlen, text);
-      errno = EINVAL;
-      return NULL;
+    /* We need to find the next non-space character, for the nlink value, and
+     * then the space character after that.
+     */
+    for (i = 1, len = 1; ptr[i] != '\0'; i++) {
+      if (PR_ISSPACE(ptr[i])) {
+        len++;
+        continue;
+      }
+
+      break;
     }
 
-    buflen = ptr2 - ptr;
+    ptr += len;
   }
 
+  ptr2 = strchr(ptr, ' ');
+  if (ptr2 == NULL) {
+     pr_trace_msg(trace_channel, 3,
+     "malformed Unix text (expected space after nlink): '%s'", ptr);
+    errno = EINVAL;
+    return NULL;
+  }
+
+  buflen = ptr2 - ptr;
   buf = pstrndup(p, ptr, buflen);
   if (get_unix_nlink(p, buf, buflen, pdf->st) < 0) {
     int xerrno = errno;
@@ -1343,6 +1369,16 @@ int proxy_ftp_dirlist_to_text(pool *p, char *buf, size_t buflen,
     }
 
     if (ptr == NULL) {
+      if (textlen > ctx->input_textsz) {
+        (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
+          "unterminated directory list data length (%lu bytes) exceeds "
+          "capacity (%lu bytes), rejecting", (unsigned long) textlen,
+          (unsigned long) ctx->input_textsz);
+        destroy_pool(tmp_pool);
+        errno = EPERM;
+        return -1;
+      }
+
       memcpy(ctx->input_text, text, textlen);
       ctx->input_text += textlen;
       ctx->input_textlen += textlen;
@@ -1436,11 +1472,17 @@ int proxy_ftp_dirlist_to_text(pool *p, char *buf, size_t buflen,
     pr_trace_msg(trace_channel, 19, "emitting line: '%.*s'",
       (int) output_linelen, output_line);
 
-    /* XXX What to do if this will exceed capacity of output buffer? */
-    /* TODO: Watch for output_linelen > (ctx->output_textsz - ctx->output_textlen),
-     * and rejigger this function to handle the case of "no more input to
-     * accumulate, but have unprocessed input".
-     */
+    if (output_linelen >= (ctx->output_textsz - ctx->output_textlen)) {
+      (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
+        "translated directory list data length (%lu bytes) exceeds "
+        "capacity (%lu bytes), rejecting",
+        (unsigned long) (ctx->output_textlen + output_linelen),
+        (unsigned long) ctx->output_textsz);
+      facts_opts = current_facts_opts;
+      destroy_pool(tmp_pool);
+      errno = EPERM;
+      return -1;
+    }
 
     sstrcat(ctx->output_text, output_line,
       ctx->output_textsz - ctx->output_textlen);
@@ -1460,6 +1502,11 @@ int proxy_ftp_dirlist_to_text(pool *p, char *buf, size_t buflen,
     (unsigned long) *output_textlen, (unsigned long) max_textsz, textlen);
 
   *output_text = palloc(p, *output_textlen);
+  if (*output_text == NULL) {
+    errno = ENOMEM;
+    return -1;
+  }
+
   memcpy(*output_text, ctx->output_ptr, *output_textlen);
 
   memmove(ctx->output_ptr, ctx->output_ptr + *output_textlen,
