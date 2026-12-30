@@ -158,6 +158,55 @@ START_TEST (from_unix_test) {
   ck_assert_msg(res == NULL, "Failed to handle bad text");
   ck_assert_msg(errno == EINVAL, "Expected EINVAL (%d), got %s (%d)", EINVAL,
     strerror(errno), errno);
+
+  mark_point();
+  text = "drwxr-xr-x 30 root root    960 Dec 29 20:10 .";
+  textlen = strlen(text);
+  res = proxy_ftp_dirlist_fileinfo_from_unix(p, text, textlen, tm, 0);
+  ck_assert_msg(res != NULL, "Failed to handle valid text: '%.*s': %s",
+    (int) textlen, text, strerror(errno));
+}
+END_TEST
+
+START_TEST (from_unix_user_too_long_test) {
+  struct proxy_dirlist_fileinfo *res = NULL;
+  const char *text = NULL;
+  size_t textlen = 0;
+  time_t now;
+  struct tm *tm;
+
+  mark_point();
+  text = "drwxr-xr-x 30 AbCdEfGhIjKlMnOpQrStUvWxYz root    960 Dec 29 20:10 .";
+  textlen = strlen(text);
+
+  time(&now);
+  tm = pr_gmtime(p, &now);
+
+  mark_point();
+  res = proxy_ftp_dirlist_fileinfo_from_unix(p, text, textlen, tm, 0);
+  ck_assert_msg(res != NULL, "Failed to handle somewhat-valid text: '%.*s'",
+    (int) textlen, text);
+}
+END_TEST
+
+START_TEST (from_unix_group_too_long_test) {
+  struct proxy_dirlist_fileinfo *res = NULL;
+  const char *text = NULL;
+  size_t textlen = 0;
+  time_t now;
+  struct tm *tm;
+
+  mark_point();
+  text = "drwxr-xr-x 30 root AbCdEfGhIjKlMnOpQrStUvWxYz    960 Dec 29 20:10 .";
+  textlen = strlen(text);
+
+  time(&now);
+  tm = pr_gmtime(p, &now);
+
+  mark_point();
+  res = proxy_ftp_dirlist_fileinfo_from_unix(p, text, textlen, tm, 0);
+  ck_assert_msg(res != NULL, "Failed to handle somewhat-valid text: '%.*s'",
+    (int) textlen, text);
 }
 END_TEST
 
@@ -334,10 +383,11 @@ Suite *tests_get_ftp_dirlist_suite(void) {
 
   tcase_add_test(testcase, from_dos_test);
   tcase_add_test(testcase, from_unix_test);
+  tcase_add_test(testcase, from_unix_user_too_long_test);
+  tcase_add_test(testcase, from_unix_group_too_long_test);
   tcase_add_test(testcase, from_text_test);
 
   tcase_add_test(testcase, to_facts_test);
-
   tcase_add_test(testcase, to_text_test);
 
   suite_add_tcase(suite, testcase);

@@ -505,10 +505,14 @@ static int get_unix_nlink(pool *p, char *buf, size_t buflen, struct stat *st) {
 static int get_unix_user(pool *p, char *buf, size_t buflen,
     struct proxy_dirlist_fileinfo *pdf) {
   int res;
-  char user[32];
+  char *fmt, user[32];
+  size_t fmtsz;
   uid_t uid;
 
   memset(user, '\0', sizeof(user));
+  fmtsz = sizeof(user);
+  fmt = pcalloc(p, fmtsz);
+  snprintf(fmt, fmtsz, "%%%lus", (unsigned long) (sizeof(user) - 1));
 
   while (PR_ISSPACE(*buf) &&
          *buf) {
@@ -516,7 +520,7 @@ static int get_unix_user(pool *p, char *buf, size_t buflen,
     buflen -= 1;
   }
 
-  res = sscanf(buf, "%s", user);
+  res = sscanf(buf, fmt, user);
   if (res != 1) {
     pr_trace_msg(trace_channel, 3,
       "malformed Unix text (unable to parse user): '%.*s'", (int) buflen, buf);
@@ -538,10 +542,14 @@ static int get_unix_user(pool *p, char *buf, size_t buflen,
 static int get_unix_group(pool *p, char *buf, size_t buflen,
     struct proxy_dirlist_fileinfo *pdf) {
   int res;
-  char group[32];
+  char *fmt, group[32];
+  size_t fmtsz;
   gid_t gid;
 
   memset(group, '\0', sizeof(group));
+  fmtsz = sizeof(group);
+  fmt = pcalloc(p, fmtsz);
+  snprintf(fmt, fmtsz, "%%%lus", (unsigned long) (sizeof(group) - 1));
 
   while (PR_ISSPACE(*buf) &&
          *buf) {
@@ -549,7 +557,7 @@ static int get_unix_group(pool *p, char *buf, size_t buflen,
     buflen -= 1;
   }
 
-  res = sscanf(buf, "%s", group);
+  res = sscanf(buf, fmt, group);
   if (res != 1) {
     pr_trace_msg(trace_channel, 3,
       "malformed Unix text (unable to parse group): '%.*s'", (int) buflen, buf);
@@ -847,7 +855,19 @@ struct proxy_dirlist_fileinfo *proxy_ftp_dirlist_fileinfo_from_unix(pool *p,
 
   ptr += 1;
 
-  buflen = 8;
+  /* What if the actual provided username is longer than buflen?  Handle
+   * this gracefully.
+   */
+  ptr2 = strchr(ptr, ' ');
+  if (ptr2 == NULL) {
+    pr_trace_msg(trace_channel, 3,
+      "malformed Unix text (expected space after user): '%.*s'",
+      (int) textlen, text);
+    errno = EINVAL;
+    return NULL;
+  }
+
+  buflen = ptr2 - ptr;
   buf = pstrndup(p, ptr, buflen);
   if (get_unix_user(p, buf, buflen, pdf) < 0) {
     int xerrno = errno;
@@ -871,7 +891,19 @@ struct proxy_dirlist_fileinfo *proxy_ftp_dirlist_fileinfo_from_unix(pool *p,
 
   ptr += 1;
 
-  buflen = 8;
+  /* What if the actual provided groupname is longer than buflen?  Handle
+   * this gracefully.
+   */
+  ptr2 = strchr(ptr, ' ');
+  if (ptr2 == NULL) {
+    pr_trace_msg(trace_channel, 3,
+      "malformed Unix text (expected space after group): '%.*s'",
+      (int) textlen, text);
+    errno = EINVAL;
+    return NULL;
+  }
+
+  buflen = ptr2 - ptr;
   buf = pstrndup(p, ptr, buflen);
   if (get_unix_group(p, buf, buflen, pdf) < 0) {
     int xerrno = errno;
