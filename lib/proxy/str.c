@@ -55,7 +55,11 @@ char *proxy_strnstr(const char *s1, const char *s2, size_t len) {
     return NULL;
   }
 
-  for (i = 0; i <= (unsigned int) (len - s2_len); i++) {
+  for (i = 0; i <= (len - s2_len); i++) {
+    if (s1[0] == '\0') {
+      break;
+    }
+
     if (s1[0] == s2[0] &&
         strncmp(s1, s2, s2_len) == 0) {
       return (char *) s1;
