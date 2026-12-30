@@ -92,6 +92,42 @@ START_TEST (strnstr_test) {
 }
 END_TEST
 
+START_TEST (strnstr_embedded_nul_test) {
+  const char *s1, *s2;
+  size_t len;
+  char *res;
+
+  /* Per Issue #375, we should not match past NUL, to match strnstr(3)
+   * behavior.
+   */
+  mark_point();
+  s1 = "hay\0stack";
+  s2 = "sta";
+  len = 8;
+  res = proxy_strnstr(s1, s2, len);
+  ck_assert_msg(res == NULL, "Expected NULL, got %p", res);
+}
+END_TEST
+
+START_TEST (strnstr_overlong_len_test) {
+  const char *s1, *s2;
+  size_t len;
+  char *res;
+
+  mark_point();
+
+  /* Note that we deliberately use strdup(3) here, rather than pstrdup(),
+   * for better ASan checking.
+   */
+  s1 = strdup("haystack");
+  s2 = "xyz";
+  len = 64;
+  res = proxy_strnstr(s1, s2, len);
+  ck_assert_msg(res == NULL, "Expected NULL, got %p", res);
+  free(s1);
+}
+END_TEST
+
 Suite *tests_get_str_suite(void) {
   Suite *suite;
   TCase *testcase;
@@ -102,6 +138,8 @@ Suite *tests_get_str_suite(void) {
   tcase_add_checked_fixture(testcase, set_up, tear_down);
 
   tcase_add_test(testcase, strnstr_test);
+  tcase_add_test(testcase, strnstr_embedded_nul_test);
+  tcase_add_test(testcase, strnstr_overlong_len_test);
 
   suite_add_tcase(suite, testcase);
   return suite;
