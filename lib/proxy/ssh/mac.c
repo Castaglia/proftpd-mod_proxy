@@ -753,6 +753,11 @@ const char *proxy_ssh_mac_get_read_algo(void) {
 }
 
 int proxy_ssh_mac_is_read_etm(void) {
+  /* AEAD ciphers have no separate MAC, and thus no ETM mode. */
+  if (proxy_ssh_cipher_get_read_auth_size() > 0) {
+    return FALSE;
+  }
+
   if (read_macs[read_mac_idx].key != NULL) {
     return read_macs[read_mac_idx].is_etm;
   }
@@ -880,6 +885,13 @@ int proxy_ssh_mac_set_read_key(pool *p, const EVP_MD *md,
   }
 
   if (mac->mac_len == 0) {
+    if (mac->digest == NULL) {
+      (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
+        "no MAC algorithm negotiated for non-AEAD cipher, rejecting");
+      errno = EINVAL;
+      return -1;
+    }
+
     blocksz = EVP_MD_size(mac->digest);
 
   } else {

@@ -1213,6 +1213,14 @@ int proxy_ssh_packet_read(conn_t *conn, struct proxy_ssh_packet *pkt) {
       pkt->mac_len = proxy_ssh_mac_get_block_size();
     }
 
+    if (pkt->mac_len > EVP_MAX_MD_SIZE) {
+      (void) pr_log_writefile(proxy_logfd, MOD_PROXY_VERSION,
+        "invalid MAC length (%lu bytes, exceeds maximum %lu)",
+        (unsigned long) pkt->mac_len, (unsigned long) EVP_MAX_MD_SIZE);
+      read_packet_discard(conn);
+      return -1;
+    }
+
     pr_trace_msg(trace_channel, 20, "SSH2 packet MAC len = %lu bytes",
       (unsigned long) pkt->mac_len);
 
