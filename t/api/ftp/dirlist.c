@@ -165,6 +165,13 @@ START_TEST (from_unix_test) {
   res = proxy_ftp_dirlist_fileinfo_from_unix(p, text, textlen, tm, 0);
   ck_assert_msg(res != NULL, "Failed to handle valid text: '%.*s': %s",
     (int) textlen, text, strerror(errno));
+
+  mark_point();
+  text = "drwxr-xr-x   4 proftpd  ftpd         4096 Dec 30 14:59 .";
+  textlen = strlen(text);
+  res = proxy_ftp_dirlist_fileinfo_from_unix(p, text, textlen, tm, 0);
+  ck_assert_msg(res != NULL, "Failed to handle valid text: '%.*s': %s",
+    (int) textlen, text, strerror(errno));
 }
 END_TEST
 

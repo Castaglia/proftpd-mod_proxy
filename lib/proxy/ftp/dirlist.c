@@ -917,6 +917,12 @@ struct proxy_dirlist_fileinfo *proxy_ftp_dirlist_fileinfo_from_unix(pool *p,
 
   ptr += 1;
 
+  while (PR_ISSPACE(*ptr) &&
+         *ptr) {
+    pr_signals_handle();
+    ptr++;
+  }
+
   /* What if the actual provided groupname is longer than buflen?  Handle
    * this gracefully.
    */
